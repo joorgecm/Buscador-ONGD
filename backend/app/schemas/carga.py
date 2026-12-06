@@ -1,6 +1,6 @@
 """Esquemas Pydantic para la carga al almacén PostgreSQL y el informe de demo."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.extractors.common import ErrorExtraccion, Fuente, Reparacion
 
@@ -165,3 +165,43 @@ class InformeCarga(BaseModel):
             lineas.append("_No hay entidades almacenadas en la base de datos._")
 
         return "\n".join(lineas) + "\n"
+
+
+class TotalesAlmacen(BaseModel):
+    """Número de filas de cada tabla del almacén."""
+
+    provincias: int = Field(description="Filas en la tabla `provincia`.")
+    localidades: int = Field(description="Filas en la tabla `localidad`.")
+    entidades: int = Field(description="Filas en la tabla `entidad`.")
+
+
+class SolicitudCarga(BaseModel):
+    """Fuentes que se quieren cargar en el almacén."""
+
+    cv: bool = Field(default=False, description="Cargar la Comunitat Valenciana.")
+    cat: bool = Field(default=False, description="Cargar Catalunya.")
+    can: bool = Field(default=False, description="Cargar Canarias.")
+
+    @model_validator(mode="after")
+    def _al_menos_una_fuente(self) -> "SolicitudCarga":
+        if not (self.cv or self.cat or self.can):
+            raise ValueError("Hay que seleccionar al menos una fuente (cv, cat o can).")
+        return self
+
+
+class RespuestaCarga(BaseModel):
+    """Resultado de una carga: informe por fuente y totales del almacén antes y después."""
+
+    resumenes: list[ResumenFuenteCarga]
+    almacen_antes: TotalesAlmacen
+    almacen_despues: TotalesAlmacen
+
+
+class RespuestaBorrado(BaseModel):
+    """Resultado de vaciar el almacén."""
+
+    mensaje: str
+    cache_eliminada: bool = Field(
+        description="Si se ha eliminado también la caché de geocodificación."
+    )
+    almacen: TotalesAlmacen
