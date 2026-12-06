@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     MUNICIPIOS_CAT_PATH: Path = BACKEND_DIR / "data" / "municipios_cat.csv"
     CAN_JSON_PATH: Path = BACKEND_DIR / "data" / "canarias_sample.json"
 
+    # URLs base de las APIs de los wrappers (cada fuente es una API independiente)
+    WRAPPER_CV_URL: str = "http://127.0.0.1:8001"
+    WRAPPER_CAT_URL: str = "http://127.0.0.1:8002"
+    WRAPPER_CAN_URL: str = "http://127.0.0.1:8003"
+    WRAPPER_TIMEOUT: float = 60.0
+
     # Scraper y caché de geocodificación
     GEOCACHE_PATH: Path = BACKEND_DIR / "cache" / "geocache.json"
     USAR_SELENIUM: bool = True

@@ -1,11 +1,12 @@
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
-from lxml import etree
+import httpx
+from pydantic import ValidationError
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
 from app.extractors.catalogo_municipios import CatalogoMunicipios, clave_texto
+from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
     Fuente,
@@ -18,20 +19,6 @@ from app.llm.clasificador_ambito import ClasificadorAmbito
 from app.models.ambito import Ambito
 from app.schemas.wrapper_cat import EntidadCATOrigen
 from app.scraper.geocoder import GeoScraper, ScraperGeo
-
-CAMPOS_ORIGEN_CAT: tuple[str, ...] = (
-    "n_mero_registre",
-    "nom_de_l_entitat",
-    "naturalesa",
-    "cif_entitat",
-    "adre_a",
-    "codi_postal",
-    "municipi",
-    "tel_fon",
-    "tel_fon_m_bil",
-    "correu_electr_nic",
-    "web",
-)
 
 PROVINCIAS_CAT: dict[str, str] = {
     "08": "Barcelona",
@@ -60,45 +47,28 @@ class _Candidata:
     url: str | None
 
 
-def _texto_xml(valor: str | None) -> str | None:
-    if valor is None:
-        return None
-    texto = valor.strip()
-    return texto or None
-
-
-def leer_xml_cat(ruta: Path) -> list[EntidadCATOrigen]:
-    """Lee el XML de Catalunya directamente del archivo y devuelve cada `<entitat>` en crudo.
-
-    Lanza `FileNotFoundError` si el archivo no existe y `etree.XMLSyntaxError` si está mal
-    formado. `fila` es la posición (1..n) del elemento `<entitat>` en el documento.
-    """
-    if not ruta.is_file():
-        raise FileNotFoundError(f"No se encontró el archivo XML de Catalunya en: {ruta}")
-    arbol = etree.parse(str(ruta), etree.XMLParser(remove_blank_text=True))
-    return [
-        EntidadCATOrigen(
-            fila=posicion,
-            **{campo: _texto_xml(elemento.findtext(campo)) for campo in CAMPOS_ORIGEN_CAT},
-        )
-        for posicion, elemento in enumerate(arbol.getroot().findall("entitat"), start=1)
-    ]
+def leer_wrapper_cat(url_base: str, cliente: httpx.Client | None = None) -> list[EntidadCATOrigen]:
+    """Obtiene los registros de Catalunya desde la API del wrapper y los valida."""
+    registros = obtener_registros(url_base, cliente=cliente)
+    try:
+        return [EntidadCATOrigen.model_validate(r) for r in registros]
+    except ValidationError as exc:
+        raise ErrorWrapper(f"El wrapper CAT devolvió registros no válidos: {exc}") from exc
 
 
 class ExtractorCAT:
     def __init__(
         self,
-        ruta_archivo: Path | str | None = None,
+        wrapper_url: str | None = None,
         *,
+        cliente: httpx.Client | None = None,
         scraper: GeoScraper | None = None,
         usar_scraper: bool = True,
         catalogo: CatalogoMunicipios | None = None,
         clasificador: ClasificadorAmbito | None = None,
     ) -> None:
-        ruta = Path(ruta_archivo) if ruta_archivo is not None else settings.CAT_XML_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        self.ruta_archivo: Path = ruta
+        self.wrapper_url: str = wrapper_url or settings.WRAPPER_CAT_URL
+        self.cliente = cliente
         self.scraper = scraper
         self.usar_scraper = usar_scraper
         self.catalogo = catalogo
@@ -107,9 +77,14 @@ class ExtractorCAT:
     def extraer(self) -> ResultadoExtraccion:
         resultado = ResultadoExtraccion(fuente=Fuente.CAT)
         try:
-            registros = leer_xml_cat(self.ruta_archivo)
-        except (OSError, etree.XMLSyntaxError) as exc:
-            resultado.error(None, "archivo", TipoError.FORMATO, f"Error al leer el XML: {exc}")
+            registros = leer_wrapper_cat(self.wrapper_url, self.cliente)
+        except ErrorWrapper as exc:
+            resultado.error(
+                None,
+                "archivo",
+                TipoError.FORMATO,
+                f"Error al obtener los datos del wrapper CAT: {exc}",
+            )
             return resultado
 
         scraper_propio: ScraperGeo | None = None

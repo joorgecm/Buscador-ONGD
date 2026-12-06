@@ -2,10 +2,16 @@
 
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 from app.schemas.wrapper_cv import EntidadCVOrigen
 from app.wrappers.wrapperCV import WrapperCV
+
+
+def obtener_wrapper_cv() -> WrapperCV:
+    """Dependencia que construye el wrapper (se sustituye en los tests)."""
+    return WrapperCV()
+
 
 app = FastAPI(
     title="API Wrapper CV - la Comunitat Valenciana",
@@ -29,6 +35,7 @@ app = FastAPI(
     ),
 )
 def buscar_entidades_cv(
+    wrapper: Annotated[WrapperCV, Depends(obtener_wrapper_cv)],
     id: Annotated[
         str | None,
         Query(description="Filtrar por identificador exacto en el CSV."),
@@ -59,7 +66,6 @@ def buscar_entidades_cv(
     ] = None,
 ) -> list[EntidadCVOrigen]:
     """Devuelve las entidades leídas desde el archivo CSV de la Comunitat Valenciana."""
-    wrapper = WrapperCV()
     try:
         return wrapper.obtener_entidades(
             id=id,

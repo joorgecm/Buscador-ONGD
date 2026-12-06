@@ -1,7 +1,10 @@
 """CLI de demo: ejecuta extractores, carga en PostgreSQL y genera informe.
 
+Los extractores obtienen los datos de las APIs de los wrappers, que deben estar levantadas
+(CV en el puerto 8001, CAT en el 8002 y CAN en el 8003 por defecto).
+
 Uso habitual desde `backend/`:
-    uv run python -m app.cli.demo_carga --fuente all --reset --demo-dir "<ruta_archivos_demo>"
+    uv run python -m app.cli.demo_carga --fuente all --reset
 """
 
 import argparse
@@ -9,6 +12,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import BACKEND_DIR, settings
@@ -26,46 +30,26 @@ from app.services.carga import (
 FUENTES_VALIDAS = ("cv", "cat", "can")
 
 
-def _resolver_ruta_fuente(
+URLS_POR_DEFECTO = {
+    "cv": lambda: settings.WRAPPER_CV_URL,
+    "cat": lambda: settings.WRAPPER_CAT_URL,
+    "can": lambda: settings.WRAPPER_CAN_URL,
+}
+
+
+def _construir_extractor(
     fuente: str,
+    url: str,
     *,
-    explicit_path: Path | None,
-    demo_dir: Path | None,
-) -> Path:
-    if explicit_path is not None:
-        return explicit_path
-
-    if demo_dir is not None:
-        candidatos: dict[str, tuple[str, ...]] = {
-            "cv": ("entidades_CV.csv", "muestra_entidades_CV_20.csv"),
-            "cat": ("Entitats_ONGD_pretty.xml",),
-            "can": (
-                "datos-abiertos-csv-segundo-trimestre26.json",
-                "canarias_sample.json",
-                "canarias.json",
-            ),
-        }
-        for nombre in candidatos[fuente]:
-            candidato = demo_dir / nombre
-            if candidato.is_file():
-                return candidato
-        return demo_dir / candidatos[fuente][0]
-
-    por_defecto: dict[str, Path] = {
-        "cv": settings.CV_CSV_PATH,
-        "cat": settings.CAT_XML_PATH,
-        "can": settings.CAN_JSON_PATH,
-    }
-    return por_defecto[fuente]
-
-
-def _construir_extractor(fuente: str, ruta: Path, *, usar_scraper: bool):
+    cliente: httpx.Client | None,
+    usar_scraper: bool,
+):
     if fuente == "cv":
-        return ExtractorCV(ruta, usar_scraper=usar_scraper)
+        return ExtractorCV(url, cliente=cliente, usar_scraper=usar_scraper)
     if fuente == "cat":
-        return ExtractorCAT(ruta, usar_scraper=usar_scraper)
+        return ExtractorCAT(url, cliente=cliente, usar_scraper=usar_scraper)
     if fuente == "can":
-        return ExtractorCAN(ruta, usar_scraper=usar_scraper)
+        return ExtractorCAN(url, cliente=cliente, usar_scraper=usar_scraper)
     raise ValueError(f"Fuente no soportada: {fuente}")
 
 
@@ -131,10 +115,10 @@ def _exportar_informe(informe: InformeCarga, ruta_salida: Path) -> None:
 def ejecutar_demo(
     *,
     fuente: str = "all",
-    demo_dir: Path | None = None,
-    cv_path: Path | None = None,
-    cat_path: Path | None = None,
-    can_path: Path | None = None,
+    cv_url: str | None = None,
+    cat_url: str | None = None,
+    can_url: str | None = None,
+    clientes: dict[str, httpx.Client] | None = None,
     reset: bool = False,
     reset_cache: bool = False,
     usar_scraper: bool = True,
@@ -161,16 +145,17 @@ def ejecutar_demo(
         resumenes: list[ResumenFuenteCarga] = []
         if not solo_estado:
             fuentes = list(FUENTES_VALIDAS) if fuente == "all" else [fuente]
-            rutas_explicitas = {"cv": cv_path, "cat": cat_path, "can": can_path}
+            urls_explicitas = {"cv": cv_url, "cat": cat_url, "can": can_url}
 
             for codigo_fuente in fuentes:
-                ruta = _resolver_ruta_fuente(
+                url = urls_explicitas[codigo_fuente] or URLS_POR_DEFECTO[codigo_fuente]()
+                print(f"\nEjecutando extractor [{codigo_fuente.upper()}] contra el wrapper: {url}")
+                extractor = _construir_extractor(
                     codigo_fuente,
-                    explicit_path=rutas_explicitas[codigo_fuente],
-                    demo_dir=demo_dir,
+                    url,
+                    cliente=(clientes or {}).get(codigo_fuente),
+                    usar_scraper=usar_scraper,
                 )
-                print(f"\nEjecutando extractor [{codigo_fuente.upper()}] sobre: {ruta}")
-                extractor = _construir_extractor(codigo_fuente, ruta, usar_scraper=usar_scraper)
                 resultado: ResultadoExtraccion = extractor.extraer()
                 resumen = cargar_resultado_en_bd(db, resultado)
                 resumenes.append(resumen)
@@ -200,15 +185,9 @@ def _crear_parser() -> argparse.ArgumentParser:
         default="all",
         help="Fuente a extraer y cargar (por defecto: all).",
     )
-    parser.add_argument(
-        "--demo-dir",
-        type=Path,
-        default=None,
-        help="Directorio que contiene los ficheros de demo (CSV, XML, JSON).",
-    )
-    parser.add_argument("--cv-path", type=Path, default=None, help="Ruta manual CSV de CV.")
-    parser.add_argument("--cat-path", type=Path, default=None, help="Ruta manual XML de CAT.")
-    parser.add_argument("--can-path", type=Path, default=None, help="Ruta manual JSON de CAN.")
+    parser.add_argument("--cv-url", default=None, help="URL base de la API del wrapper CV.")
+    parser.add_argument("--cat-url", default=None, help="URL base de la API del wrapper CAT.")
+    parser.add_argument("--can-url", default=None, help="URL base de la API del wrapper CAN.")
     parser.add_argument(
         "--reset",
         action="store_true",
@@ -243,14 +222,6 @@ def _crear_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _detectar_demo_dir_por_defecto() -> Path | None:
-    en_repo = BACKEND_DIR / "data" / "demo"
-    if en_repo.is_dir():
-        return en_repo
-    en_descargas = Path.home() / "Downloads" / "Iei" / "Proyecto" / "Entrega_1" / "Archivos_demo"
-    return en_descargas if en_descargas.is_dir() else None
-
-
 def _ruta_cache_efectiva(cache_path: Path | str | None) -> Path:
     ruta = Path(cache_path) if cache_path is not None else settings.GEOCACHE_PATH
     return ruta if ruta.is_absolute() else BACKEND_DIR / ruta
@@ -277,17 +248,17 @@ def _preguntar_si_no(input_fn: Callable[[str], str], mensaje: str) -> bool:
 def _ejecutar_carga_desde_menu(
     *,
     fuente: str,
-    demo_dir: Path | None,
     usar_scraper: bool,
     input_fn: Callable[[str], str],
     session_factory: Callable[[], Session],
     cache_path: Path | str | None,
+    clientes: dict[str, httpx.Client] | None,
 ) -> InformeCarga | None:
     reset = _preguntar_si_no(input_fn, "¿Vaciar la BD antes de cargar? [s/N]: ")
     try:
         return ejecutar_demo(
             fuente=fuente,
-            demo_dir=demo_dir,
+            clientes=clientes,
             reset=reset,
             usar_scraper=usar_scraper,
             session_factory=session_factory,
@@ -298,40 +269,15 @@ def _ejecutar_carga_desde_menu(
         return None
 
 
-def _cambiar_carpeta_datos(
-    demo_dir_actual: Path | None,
-    demo_detectado: Path | None,
-    input_fn: Callable[[str], str],
-) -> Path | None:
-    print("\nOpciones de carpeta de datos:")
-    print(f"  1. Por defecto del proyecto ({BACKEND_DIR / 'data'})")
-    if demo_detectado is not None:
-        print(f"  2. Carpeta de demo ({demo_detectado})")
-    print("  3. Introducir otra ruta manualmente")
-    sel = input_fn("Elige opción [Enter para cancelar]: ").strip()
-    if sel == "1":
-        return None
-    if sel == "2" and demo_detectado is not None:
-        return demo_detectado
-    if sel == "3":
-        nueva = Path(input_fn("Ruta de la carpeta: ").strip().strip('"'))
-        if nueva.is_dir():
-            return nueva
-        print(f"[AVISO] No existe la carpeta: {nueva}")
-    return demo_dir_actual
-
-
 def ejecutar_menu(
     *,
-    demo_dir_inicial: Path | None = None,
     input_fn: Callable[[str], str] = input,
     session_factory: Callable[[], Session] | None = None,
     cache_path: Path | str | None = None,
+    clientes: dict[str, httpx.Client] | None = None,
 ) -> int:
     """Menú interactivo sencillo para ejecutar la demo sin comandos largos."""
     factory = session_factory or SessionLocal
-    demo_detectado = _detectar_demo_dir_por_defecto()
-    demo_dir = demo_dir_inicial if demo_dir_inicial is not None else demo_detectado
     usar_scraper = True
     ultimo_informe: InformeCarga | None = None
     ruta_cache = _ruta_cache_efectiva(cache_path)
@@ -339,7 +285,10 @@ def ejecutar_menu(
     acciones_fuente = {"1": "cv", "2": "cat", "3": "can", "4": "all"}
 
     while True:
-        origen_txt = str(demo_dir) if demo_dir is not None else f"{BACKEND_DIR / 'data'} (config)"
+        origen_txt = (
+            f"wrappers CV {settings.WRAPPER_CV_URL} | CAT {settings.WRAPPER_CAT_URL} "
+            f"| CAN {settings.WRAPPER_CAN_URL}"
+        )
         cache_txt = "presente" if ruta_cache.is_file() else "vacía"
         scraper_txt = "activado" if usar_scraper else "desactivado"
         estado_txt = _leer_estado_seguro(factory)
@@ -347,7 +296,7 @@ def ejecutar_menu(
         print("\n" + "=" * 62)
         print("  DEMO BUSCADOR ONGD (IEI) - MENÚ PRINCIPAL")
         print("=" * 62)
-        print(f"  Datos   : {origen_txt}")
+        print(f"  Origen  : {origen_txt}")
         print(f"  BD      : {estado_txt}")
         print(f"  Caché   : {cache_txt} ({ruta_cache.name}) | Scraper: {scraper_txt}")
         print("-" * 62)
@@ -359,7 +308,7 @@ def ejecutar_menu(
         print("  6. Vaciar BD (TRUNCATE + RESET IDENTITY)")
         print("  7. Resetear caché de geocodificación (geocache.json)")
         print("  8. Guardar informe en Markdown (.md)")
-        print("  9. Cambiar carpeta de datos / activar o desactivar scraper")
+        print("  9. Activar o desactivar el scraper")
         print("  0. Salir")
         print("=" * 62)
 
@@ -372,11 +321,11 @@ def ejecutar_menu(
         if opcion in acciones_fuente:
             informe = _ejecutar_carga_desde_menu(
                 fuente=acciones_fuente[opcion],
-                demo_dir=demo_dir,
                 usar_scraper=usar_scraper,
                 input_fn=input_fn,
                 session_factory=factory,
                 cache_path=cache_path,
+                clientes=clientes,
             )
             if informe is not None:
                 ultimo_informe = informe
@@ -415,12 +364,8 @@ def ejecutar_menu(
             destino = Path(destino_raw) if destino_raw else Path("informe_demo.md")
             _exportar_informe(ultimo_informe, destino)
         elif opcion == "9":
-            sub = input_fn("1=Cambiar carpeta | 2=Alternar scraper: ").strip()
-            if sub == "1":
-                demo_dir = _cambiar_carpeta_datos(demo_dir, demo_detectado, input_fn)
-            elif sub == "2":
-                usar_scraper = not usar_scraper
-                print(f"Scraper {'activado' if usar_scraper else 'desactivado'}.")
+            usar_scraper = not usar_scraper
+            print(f"Scraper {'activado' if usar_scraper else 'desactivado'}.")
         else:
             print("Opción no válida. Elige un número del 0 al 9.")
 
@@ -432,14 +377,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _crear_parser()
     args = parser.parse_args(argv)
     if args.menu:
-        return ejecutar_menu(demo_dir_inicial=args.demo_dir)
+        return ejecutar_menu()
 
     ejecutar_demo(
         fuente=args.fuente,
-        demo_dir=args.demo_dir,
-        cv_path=args.cv_path,
-        cat_path=args.cat_path,
-        can_path=args.can_path,
+        cv_url=args.cv_url,
+        cat_url=args.cat_url,
+        can_url=args.can_url,
         reset=args.reset,
         reset_cache=args.reset_cache,
         usar_scraper=not args.sin_scraper,

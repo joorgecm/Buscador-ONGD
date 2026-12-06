@@ -2,10 +2,16 @@
 
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 from app.schemas.wrapper_can import EntidadCANOrigen
 from app.wrappers.wrapperCAN import WrapperCAN
+
+
+def obtener_wrapper_can() -> WrapperCAN:
+    """Dependencia que construye el wrapper (se sustituye en los tests)."""
+    return WrapperCAN()
+
 
 app = FastAPI(
     title="API Wrapper CAN - Canarias",
@@ -29,6 +35,7 @@ app = FastAPI(
     ),
 )
 def buscar_entidades_can(
+    wrapper: Annotated[WrapperCAN, Depends(obtener_wrapper_can)],
     numero_registro: Annotated[
         str | None,
         Query(description="Filtrar por número de registro exacto."),
@@ -59,7 +66,6 @@ def buscar_entidades_can(
     ] = None,
 ) -> list[EntidadCANOrigen]:
     """Devuelve las entidades leídas desde el archivo JSON de Canarias."""
-    wrapper = WrapperCAN()
     try:
         return wrapper.obtener_entidades(
             numero_registro=numero_registro,
