@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.wrapper_cat import app
 from app.core.config import BACKEND_DIR
-from app.main import app
 from app.wrappers.wrapperCAT import WrapperCAT
 
 XML_CAT = BACKEND_DIR / "data" / "Entitats_ONGD_pretty.xml"
@@ -33,12 +33,12 @@ def test_wrapper_cat_archivo_inexistente(tmp_path: Path) -> None:
 def test_endpoint_wrappers_cat() -> None:
     client = TestClient(app)
 
-    resp = client.get("/wrappers/cat")
+    resp = client.get("/entidades")
     assert resp.status_code == 200
     datos = resp.json()
     assert len(datos) > 0
 
-    resp_filtrado = client.get("/wrappers/cat", params={"naturaleza": "Fundació"})
+    resp_filtrado = client.get("/entidades", params={"naturaleza": "Fundació"})
     assert resp_filtrado.status_code == 200
     fundaciones = resp_filtrado.json()
     assert len(fundaciones) >= 1

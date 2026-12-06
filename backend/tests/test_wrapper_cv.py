@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.wrapper_cv import app
 from app.core.config import BACKEND_DIR
-from app.main import app
 from app.wrappers.wrapperCV import WrapperCV
 
 MUESTRA_CSV = BACKEND_DIR / "data" / "muestra_entidades_CV_20.csv"
@@ -104,13 +104,13 @@ def test_wrapper_cv_archivo_inexistente(tmp_path: Path) -> None:
 def test_endpoint_wrappers_cv() -> None:
     client = TestClient(app)
 
-    resp = client.get("/wrappers/cv")
+    resp = client.get("/entidades")
     assert resp.status_code == 200
     datos = resp.json()
     assert len(datos) == 20
     assert datos[0]["id"] == "270"
 
-    resp_filtrado = client.get("/wrappers/cv", params={"sector": "MUJERES"})
+    resp_filtrado = client.get("/entidades", params={"sector": "MUJERES"})
     assert resp_filtrado.status_code == 200
     mujeres = resp_filtrado.json()
     assert len(mujeres) == 1
