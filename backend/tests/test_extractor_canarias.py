@@ -2,11 +2,14 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 from app.core.config import BACKEND_DIR
 from app.extractors import ExtractorCAN, ExtractorCAT, ExtractorCV, extraer_canarias
 from app.extractors.common import Fuente, TipoError
 from app.models.ambito import Ambito
 from app.scraper.geocoder import DatosGeo
+from tests.helpers_wrapper import cliente_can
 
 MUESTRA_JSON = BACKEND_DIR / "data" / "canarias_sample.json"
 COMPLETO_JSON = BACKEND_DIR / "data" / "canarias.json"
@@ -67,7 +70,7 @@ def test_exports_paquete_extractors() -> None:
 
 
 def test_extractor_canarias_muestra_sin_scraper() -> None:
-    res = extraer_canarias(MUESTRA_JSON, usar_scraper=False)
+    res = extraer_canarias(cliente=cliente_can(MUESTRA_JSON), usar_scraper=False)
 
     assert res.fuente == Fuente.CAN
     assert len(res.entidades) == 34
@@ -95,7 +98,7 @@ def test_extractor_canarias_muestra_sin_scraper() -> None:
 
 
 def test_extractor_canarias_archivo_completo_sin_scraper() -> None:
-    res = extraer_canarias(COMPLETO_JSON, usar_scraper=False)
+    res = extraer_canarias(cliente=cliente_can(COMPLETO_JSON), usar_scraper=False)
 
     assert len(res.entidades) == 749
     assert len(res.errores) == 61
@@ -144,7 +147,7 @@ def test_extractor_canarias_con_scraper_asigna_cp_y_coordenadas(tmp_path: Path) 
         }
     )
 
-    res = extraer_canarias(archivo, scraper=scraper)
+    res = extraer_canarias(cliente=cliente_can(archivo), scraper=scraper)
 
     assert len(res.entidades) == 3
     assert len(res.errores) == 0
@@ -178,7 +181,7 @@ def test_extractor_canarias_scraper_rechaza_cp_y_coords_fuera_de_rango(tmp_path:
                 return DatosGeo(codigo_postal="38001", latitud=40.4168, longitud=-3.7038)
             return DatosGeo()
 
-    res = extraer_canarias(archivo, scraper=ScraperSecuencial())
+    res = extraer_canarias(cliente=cliente_can(archivo), scraper=ScraperSecuencial())
 
     assert len(res.entidades) == 2
     assert res.entidades[0].codigo_postal is None
@@ -217,7 +220,7 @@ def test_extractor_canarias_reparaciones_deducciones_y_truncado(tmp_path: Path) 
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
-    res = extraer_canarias(archivo, usar_scraper=False)
+    res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
 
     assert len(res.entidades) == 2
     assert len(res.errores) == 0
@@ -238,13 +241,13 @@ def test_extractor_canarias_reparaciones_deducciones_y_truncado(tmp_path: Path) 
 
 
 def test_extractor_canarias_archivo_inexistente_o_invalido(tmp_path: Path) -> None:
-    res_no = extraer_canarias(tmp_path / "no_existe.json", usar_scraper=False)
+    res_no = extraer_canarias(cliente=cliente_can(tmp_path / "no_existe.json"), usar_scraper=False)
     assert res_no.entidades == []
     assert [(e.campo, e.tipo) for e in res_no.errores] == [("archivo", TipoError.FORMATO)]
 
     roto = tmp_path / "roto.json"
     roto.write_text("{no json", encoding="utf-8")
-    res_roto = extraer_canarias(roto, usar_scraper=False)
+    res_roto = extraer_canarias(cliente=cliente_can(roto), usar_scraper=False)
     assert res_roto.entidades == []
     assert [(e.campo, e.tipo) for e in res_roto.errores] == [("archivo", TipoError.FORMATO)]
 
@@ -265,7 +268,7 @@ def test_extractor_canarias_instancia_y_cierra_scraper_por_defecto(tmp_path: Pat
 
     instancia = ScraperAutoMock()
     with patch("app.extractors.canarias.ScraperGeo", return_value=instancia):
-        res = extraer_canarias(archivo)
+        res = extraer_canarias(cliente=cliente_can(archivo))
 
     assert instancia.cerrado is True
     assert len(res.entidades) == 1
@@ -302,7 +305,7 @@ def test_extractor_canarias_limpia_direccion_de_busqueda_para_scraper(tmp_path: 
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
     scraper = ScraperMock(DatosGeo(codigo_postal="35011", latitud=28.12, longitud=-15.43))
-    res = extraer_canarias(archivo, scraper=scraper)
+    res = extraer_canarias(cliente=cliente_can(archivo), scraper=scraper)
 
     assert len(res.entidades) == 3
     assert [llamada[0] for llamada in scraper.llamadas] == [
@@ -342,7 +345,7 @@ def test_extractor_canarias_tolera_datos_distintos_tipos_e_inconsistencias(
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
-    res = extraer_canarias(archivo, usar_scraper=False)
+    res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
 
     assert len(res.entidades) == 2
     assert res.entidades[0].ambito == Ambito.INCLUSION_SOCIAL
@@ -357,9 +360,9 @@ def test_extractor_canarias_tolera_datos_distintos_tipos_e_inconsistencias(
     ]
 
 
-def test_extractor_can_lee_archivo_directamente_con_scraper() -> None:
+def test_extractor_can_obtiene_los_datos_del_wrapper_con_scraper() -> None:
     extractor = ExtractorCAN(
-        MUESTRA_JSON,
+        cliente=cliente_can(MUESTRA_JSON),
         scraper=ScraperMock(
             {
                 "Las Palmas": DatosGeo(codigo_postal="35019", latitud=28.1043, longitud=-15.4513),
@@ -382,15 +385,32 @@ def test_extractor_can_lee_archivo_directamente_con_scraper() -> None:
     assert res.entidades[0].latitud == 28.1043
 
 
-def test_extractor_can_no_usa_red_ni_wrapper(tmp_path: Path) -> None:
+def test_extractor_can_consulta_la_api_del_wrapper(tmp_path: Path) -> None:
     archivo = tmp_path / "can.json"
     archivo.write_text(json.dumps([_registro(numero_registro="1")]), encoding="utf-8")
+    cliente = cliente_can(archivo)
+    peticiones: list[str] = []
+    get_original = cliente.get
 
-    with patch("httpx.get", side_effect=AssertionError("no debe llamar a la red")):
-        res = ExtractorCAN(archivo, usar_scraper=False).extraer()
+    def get_espia(url: str, *args: object, **kwargs: object):
+        peticiones.append(url)
+        return get_original(url, *args, **kwargs)
 
+    cliente.get = get_espia  # type: ignore[method-assign]
+    res = ExtractorCAN("http://wrapper-can:8003", cliente=cliente, usar_scraper=False).extraer()
+
+    assert peticiones == ["http://wrapper-can:8003/entidades"]
     assert len(res.entidades) == 1
     assert res.entidades[0].nombre == "Entidad Prueba Canarias"
 
 
+def test_extractor_can_informa_wrapper_no_disponible() -> None:
+    def sin_conexion(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("conexión rechazada", request=request)
 
+    cliente = httpx.Client(transport=httpx.MockTransport(sin_conexion))
+    res = ExtractorCAN("http://127.0.0.1:9", cliente=cliente, usar_scraper=False).extraer()
+
+    assert res.entidades == []
+    assert [(e.campo, e.tipo) for e in res.errores] == [("archivo", TipoError.FORMATO)]
+    assert "wrapper CAN" in res.errores[0].motivo

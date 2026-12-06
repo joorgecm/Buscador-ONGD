@@ -2,11 +2,17 @@
 
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from lxml import etree
 
 from app.schemas.wrapper_cat import EntidadCATOrigen
 from app.wrappers.wrapperCAT import WrapperCAT
+
+
+def obtener_wrapper_cat() -> WrapperCAT:
+    """Dependencia que construye el wrapper (se sustituye en los tests)."""
+    return WrapperCAT()
+
 
 app = FastAPI(
     title="API Wrapper CAT - Catalunya",
@@ -30,6 +36,7 @@ app = FastAPI(
     ),
 )
 def buscar_entidades_cat(
+    wrapper: Annotated[WrapperCAT, Depends(obtener_wrapper_cat)],
     n_mero_registre: Annotated[
         str | None,
         Query(description="Filtrar por número de registro exacto."),
@@ -52,7 +59,6 @@ def buscar_entidades_cat(
     ] = None,
 ) -> list[EntidadCATOrigen]:
     """Devuelve las entidades leídas desde el archivo XML de Catalunya."""
-    wrapper = WrapperCAT()
     try:
         return wrapper.obtener_entidades(
             n_mero_registre=n_mero_registre,

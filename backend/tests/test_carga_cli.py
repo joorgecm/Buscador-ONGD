@@ -16,6 +16,7 @@ from app.services.carga import (
     obtener_estado_almacen,
     vaciar_almacen,
 )
+from tests.helpers_wrapper import cliente_can
 
 
 def _crear_session_factory() -> sessionmaker[Session]:
@@ -143,7 +144,7 @@ def test_cli_ejecutar_demo_con_reset_cache_y_report_md_json(tmp_path: Path) -> N
     reporte_md = tmp_path / "informe.md"
     informe = ejecutar_demo(
         fuente="can",
-        can_path=can_json,
+        clientes={"can": cliente_can(can_json)},
         reset=True,
         reset_cache=True,
         usar_scraper=False,
@@ -189,9 +190,8 @@ def test_cli_menu_interactivo(tmp_path: Path) -> None:
     cache = tmp_path / "geocache.json"
     cache.write_text("{}", encoding="utf-8")
 
-    demo_dir = tmp_path / "demo"
-    demo_dir.mkdir()
-    (demo_dir / "datos-abiertos-csv-segundo-trimestre26.json").write_text(
+    can_json = tmp_path / "datos-abiertos-csv-segundo-trimestre26.json"
+    can_json.write_text(
         json.dumps(
             [
                 {
@@ -220,8 +220,7 @@ def test_cli_menu_interactivo(tmp_path: Path) -> None:
     informe_md = tmp_path / "menu_informe.md"
     entradas = iter(
         [
-            "9",
-            "2",  # Desactivar scraper
+            "9",  # Desactivar scraper
             "7",  # Resetear caché
             "3",
             "s",  # Cargar CAN vaciando BD
@@ -235,7 +234,7 @@ def test_cli_menu_interactivo(tmp_path: Path) -> None:
     )
 
     codigo = ejecutar_menu(
-        demo_dir_inicial=demo_dir,
+        clientes={"can": cliente_can(can_json)},
         input_fn=lambda _: next(entradas),
         session_factory=session_factory,
         cache_path=cache,
@@ -247,4 +246,3 @@ def test_cli_menu_interactivo(tmp_path: Path) -> None:
     assert "Entidad Menu Demo" in informe_md.read_text(encoding="utf-8")
     with session_factory() as db:
         assert obtener_estado_almacen(db).total_entidades == 0
-

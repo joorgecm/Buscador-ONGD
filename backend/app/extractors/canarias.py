@@ -1,7 +1,7 @@
 """Extractor para la fuente de datos de Canarias (JSON).
 
 Este módulo es responsable de:
-1. Leer el archivo JSON original o la muestra representativa.
+1. Obtener los registros de origen desde la API del wrapper de Canarias.
 2. Limpiar, validar y reparar los campos según el mapeo semántico.
 3. Clasificar cada entidad en uno de los 12 ámbitos del modelo común.
 4. Detectar posibles anomalías o duplicados mediante `numero_registro` / `nif`.
@@ -14,13 +14,14 @@ Notas de diseño (según especificación del profesor):
 - `codigo_postal`: No viene en el dataset; se obtiene mediante scraper (Selenium / APIs).
 """
 
-import json
 import re
 import unicodedata
-from pathlib import Path
 from typing import Any
 
-from app.core.config import BACKEND_DIR, settings
+import httpx
+
+from app.core.config import settings
+from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
     Fuente,
@@ -31,7 +32,6 @@ from app.models.ambito import Ambito
 from app.scraper.geocoder import GeoScraper, ScraperGeo
 
 # Ruta por defecto a los datos de Canarias
-DEFAULT_DATA_PATH = settings.CAN_JSON_PATH
 
 PROVINCIAS_CAN: dict[str, str] = {
     "35": "Las Palmas",
@@ -380,11 +380,7 @@ def _normalizar_url(pagina_web: str) -> tuple[str | None, bool]:
 
     # Corregir 'www' pegado al dominio sin punto (ej. 'wwwadepsi.org' -> 'www.adepsi.org')
     sin_esquema = url.removeprefix("https://").removeprefix("http://")
-    if (
-        sin_esquema.lower().startswith("www")
-        and len(sin_esquema) > 3
-        and sin_esquema[3].isalpha()
-    ):
+    if sin_esquema.lower().startswith("www") and len(sin_esquema) > 3 and sin_esquema[3].isalpha():
         prefijo_esquema = url[: len(url) - len(sin_esquema)]
         url = f"{prefijo_esquema}www.{sin_esquema[3:]}"
         hubo_reparacion = True
@@ -433,8 +429,7 @@ def _resolver_provincia_y_localidad(
         hubo_deduccion = True
 
     prov_nombre_desconocido = (
-        _es_centinela(provincia_nombre)
-        or provincia_nombre.strip().casefold() == "desconocida"
+        _es_centinela(provincia_nombre) or provincia_nombre.strip().casefold() == "desconocida"
     )
 
     # 1. Provincia (si el código de origen es desconocido/inválido como '99', deducir del INE)
@@ -662,8 +657,7 @@ def _procesar_registros(
                 valor_antes=f"prov={prov_id}:{prov_nombre}, mun={mun_id}:{mun_nombre}",
                 valor_despues=f"prov={cod_prov}:{nom_prov}, loc={nom_loc}",
                 regla=(
-                    "Deducción de provincia/localidad por código postal/INE "
-                    "o inversión de artículo"
+                    "Deducción de provincia/localidad por código postal/INE o inversión de artículo"
                 ),
             )
 
@@ -754,59 +748,55 @@ def _procesar_registros(
         resultado.entidades.append(entidad)
 
 
+def _reconstruir_por_posicion(registros: list[Any]) -> list[Any]:
+    """Recompone la lista original a partir de los registros del wrapper.
+
+    El wrapper omite los elementos que no son objetos JSON y numera el resto con `fila`
+    (su posición original). Los huecos se rellenan con `None` para que `_procesar_registros`
+    los informe como error de formato, igual que hacía con el archivo original.
+    """
+    por_posicion: dict[int, dict[str, Any]] = {}
+    for registro in registros:
+        posicion = registro.get("fila") if isinstance(registro, dict) else None
+        if not isinstance(posicion, int) or isinstance(posicion, bool) or posicion < 1:
+            raise ErrorWrapper("El wrapper devolvió un registro sin posición `fila` válida")
+        por_posicion[posicion] = registro
+    return [por_posicion.get(i) for i in range(1, max(por_posicion, default=0) + 1)]
+
+
 class ExtractorCAN:
-    """Extractor de Canarias: lee el archivo JSON de origen directamente."""
+    """Extractor de Canarias: obtiene los registros de origen desde la API del wrapper."""
 
     def __init__(
         self,
-        ruta_archivo: Path | str | None = None,
+        wrapper_url: str | None = None,
         *,
+        cliente: httpx.Client | None = None,
         scraper: GeoScraper | None = None,
         usar_scraper: bool = True,
     ) -> None:
-        ruta = Path(ruta_archivo) if ruta_archivo is not None else DEFAULT_DATA_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        self.ruta_archivo: Path = ruta
+        self.wrapper_url: str = wrapper_url or settings.WRAPPER_CAN_URL
+        self.cliente = cliente
         self.scraper = scraper
         self.usar_scraper = usar_scraper
 
-    def _leer_json(self, resultado: ResultadoExtraccion) -> list[Any] | None:
-        """Lee el JSON de origen; si no es válido, lo informa y devuelve `None`."""
-        if not self.ruta_archivo.exists():
-            resultado.error(
-                fila=None,
-                campo="archivo",
-                tipo=TipoError.FORMATO,
-                motivo=f"No se encontró el archivo de datos en: {self.ruta_archivo}",
-            )
-            return None
-
+    def _leer_wrapper(self, resultado: ResultadoExtraccion) -> list[Any] | None:
+        """Pide los registros al wrapper; si falla, lo informa y devuelve `None`."""
         try:
-            with open(self.ruta_archivo, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, json.JSONDecodeError) as exc:
+            registros = obtener_registros(self.wrapper_url, cliente=self.cliente)
+            return _reconstruir_por_posicion(registros)
+        except ErrorWrapper as exc:
             resultado.error(
                 fila=None,
                 campo="archivo",
                 tipo=TipoError.FORMATO,
-                motivo=f"Error al leer el JSON de Canarias: {exc}",
+                motivo=f"Error al obtener los datos del wrapper CAN: {exc}",
             )
             return None
-
-        if not isinstance(datos, list):
-            resultado.error(
-                fila=None,
-                campo="archivo",
-                tipo=TipoError.FORMATO,
-                motivo="El archivo JSON de Canarias debe contener una lista de entidades",
-            )
-            return None
-        return datos
 
     def extraer(self) -> ResultadoExtraccion:
         resultado = ResultadoExtraccion(fuente=Fuente.CAN)
-        datos = self._leer_json(resultado)
+        datos = self._leer_wrapper(resultado)
         if datos is None:
             return resultado
 
@@ -826,9 +816,12 @@ class ExtractorCAN:
 
 
 def extraer_canarias(
-    ruta_archivo: Path | str | None = None,
+    wrapper_url: str | None = None,
     usar_scraper: bool = True,
     scraper: GeoScraper | None = None,
+    cliente: httpx.Client | None = None,
 ) -> ResultadoExtraccion:
-    """Atajo funcional de `ExtractorCAN(ruta_archivo, ...).extraer()`."""
-    return ExtractorCAN(ruta_archivo, scraper=scraper, usar_scraper=usar_scraper).extraer()
+    """Atajo funcional de `ExtractorCAN(wrapper_url, ...).extraer()`."""
+    return ExtractorCAN(
+        wrapper_url, cliente=cliente, scraper=scraper, usar_scraper=usar_scraper
+    ).extraer()

@@ -1,12 +1,12 @@
-import csv
-import io
 import re
 import unicodedata
-from pathlib import Path
 
+import httpx
+from pydantic import ValidationError
 from pyproj import Transformer
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
+from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
     Fuente,
@@ -16,23 +16,6 @@ from app.extractors.common import (
 from app.models.ambito import Ambito
 from app.schemas.wrapper_cv import EntidadCVOrigen
 from app.scraper.geocoder import GeoScraper, ScraperGeo
-
-COLUMNAS_ORIGEN_CV: tuple[str, ...] = (
-    "WKT",
-    "id",
-    "tipo_centro",
-    "nombre",
-    "domici",
-    "cod_ine_mun",
-    "provincia",
-    "municipio",
-    "sector",
-    "clasificacion",
-    "email",
-    "telefono",
-    "x_25830",
-    "y_25830",
-)
 
 PROVINCIAS_CV: dict[str, str] = {
     "03": "Alacant/Alicante",
@@ -99,64 +82,40 @@ def _deducir_codigo_provincia(nombre_provincia: str | None) -> str | None:
     return None
 
 
-def _celda(valor: str | None) -> str | None:
-    return None if valor is None or valor == "" else valor
-
-
-def leer_csv_cv(ruta: Path) -> list[EntidadCVOrigen]:
-    """Lee el CSV de la CV directamente del archivo y devuelve sus filas en crudo.
-
-    Lanza `FileNotFoundError` si el archivo no existe. Tolera BOM, codificación cp1252
-    y separador `;`. Las filas totalmente vacías se ignoran.
-    """
-    if not ruta.is_file():
-        raise FileNotFoundError(
-            f"No se encontró el archivo CSV de la Comunitat Valenciana en: {ruta}"
-        )
+def leer_wrapper_cv(url_base: str, cliente: httpx.Client | None = None) -> list[EntidadCVOrigen]:
+    """Obtiene los registros de la CV desde la API del wrapper y los valida."""
+    registros = obtener_registros(url_base, cliente=cliente)
     try:
-        contenido = ruta.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        contenido = ruta.read_text(encoding="cp1252")
-    if not contenido.strip():
-        return []
-
-    primera_linea = contenido.splitlines()[0]
-    delimitador = ";" if "," not in primera_linea and ";" in primera_linea else ","
-    reader = csv.DictReader(io.StringIO(contenido), delimiter=delimitador, quotechar='"')
-    if reader.fieldnames is None:
-        return []
-    reader.fieldnames = [col.strip() for col in reader.fieldnames]
-
-    registros: list[EntidadCVOrigen] = []
-    for raw_row in reader:
-        if not any(k is not None and v and v.strip() for k, v in raw_row.items()):
-            continue
-        datos = {col: _celda(raw_row.get(col)) for col in COLUMNAS_ORIGEN_CV}
-        registros.append(EntidadCVOrigen(fila=reader.line_num, **datos))
-    return registros
+        return [EntidadCVOrigen.model_validate(r) for r in registros]
+    except ValidationError as exc:
+        raise ErrorWrapper(f"El wrapper CV devolvió registros no válidos: {exc}") from exc
 
 
 class ExtractorCV:
     def __init__(
         self,
-        ruta_archivo: Path | str | None = None,
+        wrapper_url: str | None = None,
         *,
+        cliente: httpx.Client | None = None,
         scraper: GeoScraper | None = None,
         usar_scraper: bool = True,
     ) -> None:
-        ruta = Path(ruta_archivo) if ruta_archivo is not None else settings.CV_CSV_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        self.ruta_archivo: Path = ruta
+        self.wrapper_url: str = wrapper_url or settings.WRAPPER_CV_URL
+        self.cliente = cliente
         self.scraper = scraper
         self.usar_scraper = usar_scraper
 
     def extraer(self) -> ResultadoExtraccion:
         resultado = ResultadoExtraccion(fuente=Fuente.CV)
         try:
-            registros = leer_csv_cv(self.ruta_archivo)
-        except (OSError, csv.Error) as exc:
-            resultado.error(None, "archivo", TipoError.FORMATO, f"Error al leer el CSV: {exc}")
+            registros = leer_wrapper_cv(self.wrapper_url, self.cliente)
+        except ErrorWrapper as exc:
+            resultado.error(
+                None,
+                "archivo",
+                TipoError.FORMATO,
+                f"Error al obtener los datos del wrapper CV: {exc}",
+            )
             return resultado
 
         scraper_propio: ScraperGeo | None = None

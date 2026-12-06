@@ -77,14 +77,24 @@ docker compose up -d
    ```
    *(Recuerda añadir tu `GROQ_API_KEY` en `backend/.env` cuando vayas a usar el clasificador LLM).*
 
-2. Inicia el servidor de desarrollo de FastAPI usando `uv`:
+2. Levanta las **APIs de los wrappers** (una por fuente, cada una con su propio `/docs`).
+   Los extractores obtienen los datos de ellas, así que deben estar arrancadas antes de cargar:
+   ```powershell
+   uv run fastapi run app/api/wrapper_cv.py  --port 8001   # Comunitat Valenciana (CSV)
+   uv run fastapi run app/api/wrapper_cat.py --port 8002   # Catalunya (XML)
+   uv run fastapi run app/api/wrapper_can.py --port 8003   # Canarias (JSON)
+   ```
+   Las URLs que usan los extractores se configuran con `WRAPPER_CV_URL`, `WRAPPER_CAT_URL`
+   y `WRAPPER_CAN_URL` en `backend/.env`.
+
+3. Inicia el servidor de desarrollo de FastAPI usando `uv`:
    ```powershell
    uv run fastapi dev app/main.py
    ```
    - API disponible en: `http://127.0.0.1:8000`
    - Documentación interactiva OpenAPI (Swagger): `http://127.0.0.1:8000/docs`
 
-### 3. Front-end (React + Vite)
+### 4. Front-end (React + Vite)
 
 En otra terminal, entra en `frontend/` y arranca el servidor de desarrollo:
 
