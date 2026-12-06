@@ -1,4 +1,9 @@
-import type { HealthResponse } from '../types'
+import type {
+  HealthResponse,
+  RespuestaBorrado,
+  RespuestaCarga,
+  SolicitudCarga,
+} from '../types'
 
 /**
  * Comprueba la conexión con el back-end FastAPI a través del endpoint /health.
@@ -16,4 +21,41 @@ export async function checkBackendHealth(): Promise<HealthResponse> {
   }
 
   return response.json() as Promise<HealthResponse>
+}
+
+async function leerError(response: Response): Promise<string> {
+  try {
+    const cuerpo = await response.json()
+    const detalle = cuerpo?.detail
+    if (typeof detalle === 'string') return detalle
+    if (Array.isArray(detalle) && detalle[0]?.msg) return String(detalle[0].msg)
+  } catch {
+    // la respuesta no era JSON
+  }
+  return `Error HTTP: ${response.status}`
+}
+
+/** Lanza la carga de las fuentes marcadas (POST /carga). */
+export async function cargarFuentes(
+  solicitud: SolicitudCarga,
+  signal?: AbortSignal,
+): Promise<RespuestaCarga> {
+  const response = await fetch('/carga', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(solicitud),
+    signal,
+  })
+  if (!response.ok) throw new Error(await leerError(response))
+  return response.json() as Promise<RespuestaCarga>
+}
+
+/** Vacía el almacén de datos (DELETE /almacen). */
+export async function borrarAlmacen(): Promise<RespuestaBorrado> {
+  const response = await fetch('/almacen', {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) throw new Error(await leerError(response))
+  return response.json() as Promise<RespuestaBorrado>
 }
