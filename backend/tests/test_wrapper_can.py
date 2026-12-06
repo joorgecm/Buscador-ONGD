@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.wrapper_can import app
 from app.core.config import BACKEND_DIR
-from app.main import app
 from app.wrappers.wrapperCAN import WrapperCAN
 
 MUESTRA_JSON = BACKEND_DIR / "data" / "canarias_sample.json"
@@ -96,13 +96,13 @@ def test_wrapper_can_archivo_inexistente_o_invalido(tmp_path: Path) -> None:
 def test_endpoint_wrappers_can() -> None:
     client = TestClient(app)
 
-    resp = client.get("/wrappers/can")
+    resp = client.get("/entidades")
     assert resp.status_code == 200
     datos = resp.json()
     assert len(datos) == 35
     assert datos[0]["numero_registro"] == "ERE1986CA00001"
 
-    resp_filtrado = client.get("/wrappers/can", params={"area": "Mujer"})
+    resp_filtrado = client.get("/entidades", params={"area": "Mujer"})
     assert resp_filtrado.status_code == 200
     mujeres = resp_filtrado.json()
     assert len(mujeres) >= 1
