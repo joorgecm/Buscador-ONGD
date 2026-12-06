@@ -1,2 +1,1 @@
-// Pantallas principales de la aplicación (Carga del almacén y Búsqueda de ONGD)
-export {}
+export { default as CargaPage } from './CargaPage'
