@@ -15,6 +15,7 @@ from app.schemas.carga import (
     LocalidadVista,
     ProvinciaVista,
     ResumenFuenteCarga,
+    TotalesAlmacen,
 )
 
 
@@ -42,6 +43,15 @@ def vaciar_almacen(db: Session) -> None:
         db.execute(delete(Localidad))
         db.execute(delete(Provincia))
     db.commit()
+
+
+def contar_almacen(db: Session) -> TotalesAlmacen:
+    """Cuenta las filas de provincia, localidad y entidad sin cargar su contenido."""
+    return TotalesAlmacen(
+        provincias=db.scalar(select(func.count()).select_from(Provincia)) or 0,
+        localidades=db.scalar(select(func.count()).select_from(Localidad)) or 0,
+        entidades=db.scalar(select(func.count()).select_from(Entidad)) or 0,
+    )
 
 
 def obtener_estado_almacen(db: Session) -> EstadoAlmacen:
