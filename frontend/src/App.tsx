@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { checkBackendHealth } from './services/api'
+import { CargaPage } from './pages'
 import type { HealthResponse } from './types'
 
 function App() {
@@ -66,6 +67,7 @@ function App() {
 
           <div className="flex items-center gap-3">
             <span
+              title={error ?? undefined}
               className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium border ${
                 loading
                   ? 'bg-amber-50 text-amber-700 border-amber-200'
@@ -103,47 +105,7 @@ function App() {
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto p-6">
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6">
-          <h2 className="text-base font-semibold text-slate-800 mb-2">
-            Estado de la conexión Front-end ↔ Back-end (<code>/health</code>)
-          </h2>
-
-          {loading && (
-            <p className="text-sm text-slate-500">
-              Consultando endpoint <code>GET /health</code>...
-            </p>
-          )}
-
-          {!loading && health && (
-            <div className="mt-3 p-4 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs text-slate-700 space-y-1">
-              <div>
-                <span className="text-slate-400">status:</span> {health.status}
-              </div>
-              <div>
-                <span className="text-slate-400">service:</span>{' '}
-                {health.service}
-              </div>
-              <div>
-                <span className="text-slate-400">version:</span>{' '}
-                {health.version}
-              </div>
-            </div>
-          )}
-
-          {!loading && error && (
-            <div className="mt-3 p-4 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
-              <p className="font-medium">
-                No se ha podido conectar con el back-end ({error}).
-              </p>
-              <p className="text-xs text-rose-600 mt-1">
-                Asegúrate de tener FastAPI corriendo con:{' '}
-                <code className="bg-rose-100 px-1.5 py-0.5 rounded">
-                  uv run fastapi dev app/main.py
-                </code>
-              </p>
-            </div>
-          )}
-        </div>
+        <CargaPage />
       </main>
     </div>
   )
