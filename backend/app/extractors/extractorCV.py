@@ -14,7 +14,7 @@ from app.extractors.common import (
     TipoError,
 )
 from app.models.ambito import Ambito
-from app.schemas.wrapper_cv import EntidadCVOrigen
+from app.schemas.origen_cv import EntidadCVOrigen
 from app.scraper.geocoder import GeoScraper, ScraperGeo
 
 PROVINCIAS_CV: dict[str, str] = {

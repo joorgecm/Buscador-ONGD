@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from app.schemas.wrapper_can import EntidadCANOrigen
+from app.schemas.origen_can import EntidadCANOrigen
 from app.wrappers.wrapperCAN import WrapperCAN
 
 

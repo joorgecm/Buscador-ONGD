@@ -3,7 +3,7 @@ from pathlib import Path
 from lxml import etree
 
 from app.core.config import BACKEND_DIR, settings
-from app.schemas.wrapper_cat import EntidadCATOrigen
+from app.schemas.origen_cat import EntidadCATOrigen
 
 CAMPOS_ORIGEN_CAT: tuple[str, ...] = (
     "n_mero_registre",

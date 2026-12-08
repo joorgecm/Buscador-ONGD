@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Query
 from lxml import etree
 
-from app.schemas.wrapper_cat import EntidadCATOrigen
+from app.schemas.origen_cat import EntidadCATOrigen
 from app.wrappers.wrapperCAT import WrapperCAT
 
 

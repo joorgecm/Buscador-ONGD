@@ -17,7 +17,7 @@ from app.extractors.extractorCV import ExtractorCV
 from app.extractors.reparacion_texto import ReparadorTexto
 from app.llm.clasificador_ambito import ClasificadorAmbito
 from app.models.ambito import Ambito
-from app.schemas.wrapper_cat import EntidadCATOrigen
+from app.schemas.origen_cat import EntidadCATOrigen
 from app.scraper.geocoder import GeoScraper, ScraperGeo
 
 PROVINCIAS_CAT: dict[str, str] = {
