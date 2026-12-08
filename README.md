@@ -20,14 +20,16 @@ Proyecto de Integración de Sistemas de Información (**IEI**) para la extracci�
 | **APIs (Carga y Búsqueda)** | `FastAPI` | Endpoints `/carga`, `/almacen`, `/entidades` y OpenAPI en `/docs` |
 | **Base de Datos** | `PostgreSQL 17` + `SQLAlchemy 2.0` + `psycopg 3` | Almacén de datos (`provincia`, `localidad`, `entidad`) |
 | **Front-end** | `React 19` + `Vite 8` + `TypeScript` | Pantallas de carga del almacén y buscador de entidades |
-| **Mapa** | `OpenLayers` (`ol`) | Visualización y búsqueda por área visible (bounding box) |
+| **Mapa** | `OpenLayers` (`ol`) | Mapa con las entidades del almacén |
 
 ---
 
 ## 📁 Estructura del Proyecto
 
 ```text
-iei-2/
+Buscador-ONGD/
+├── arrancar-apis.bat           # Arranca la BD y las APIs en Windows
+├── apagar-apis.bat             # Apaga las APIs y para la BD en Windows
 ├── docker-compose.yml          # Contenedor PostgreSQL 17 para el almacén de datos
 ├── backend/                    # Proyecto Python gestionado con uv
 │   ├── pyproject.toml          # Dependencias y configuración de Ruff / Pytest
@@ -44,8 +46,8 @@ iei-2/
 │       ├── extractors/         # Extractores por fuente (CV, CAT, CAN)
 │       ├── scraper/            # Scraper Selenium + pyproj + respaldos
 │       ├── llm/                # Cliente Groq para clasificar ámbito en Catalunya
-│       ├── wrappers/           # Wrappers de consulta por fuente sobre el almacén
-│       └── api/                # Routers de carga y búsqueda
+│       ├── wrappers/           # Lectura de cada fichero de origen (CV, CAT, CAN)
+│       └── api/                # APIs de los wrappers y router de carga
 └── frontend/                   # Aplicación React + TypeScript + Vite
     ├── package.json            # Dependencias (React 19, OpenLayers 10, Vite 8)
     ├── vite.config.ts          # Configuración de Vite y proxy hacia FastAPI (:8000)
@@ -69,6 +71,43 @@ docker compose up -d
 ```
 
 ### 2. Back-end (FastAPI + Python)
+
+#### Atajos en Windows (PowerShell)
+
+Desde la raíz del proyecto, con el `.env` ya creado (punto 1 de abajo):
+
+```powershell
+# Libera los puertos 8000-8003, levanta PostgreSQL y arranca las 4 APIs, cada una en su ventana
+.\arrancar-apis.bat
+
+# Apaga las 4 APIs y para PostgreSQL (los datos se conservan)
+.\apagar-apis.bat
+
+# Vacía el almacén (no se puede deshacer; requiere la API de carga encendida)
+Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen"
+
+# Vacía el almacén y borra también la caché de geocodificación
+Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen?limpiar_cache=true"
+```
+
+#### Atajos en Git Bash
+
+```bash
+# Arrancar
+./arrancar-apis.bat
+
+# Apagar
+./apagar-apis.bat
+
+# Vaciar el almacén
+curl -X DELETE http://127.0.0.1:8000/almacen
+
+# Vaciar el almacén y la caché de geocodificación
+curl -X DELETE "http://127.0.0.1:8000/almacen?limpiar_cache=true"
+```
+
+Por defecto se cargan muestras pequeñas de cada fuente. Para usar los ficheros completos,
+cambia `CV_CSV_PATH`, `CAT_XML_PATH` y `CAN_JSON_PATH` en `backend/.env`.
 
 1. Entra en el directorio `backend/` y crea tu archivo `.env` a partir de la plantilla:
    ```powershell
@@ -94,7 +133,7 @@ docker compose up -d
    - API disponible en: `http://127.0.0.1:8000`
    - Documentación interactiva OpenAPI (Swagger): `http://127.0.0.1:8000/docs`
 
-### 4. Front-end (React + Vite)
+### 3. Front-end (React + Vite)
 
 En otra terminal, entra en `frontend/` y arranca el servidor de desarrollo:
 

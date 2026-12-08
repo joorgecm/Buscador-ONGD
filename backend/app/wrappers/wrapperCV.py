@@ -3,7 +3,7 @@ import io
 from pathlib import Path
 
 from app.core.config import BACKEND_DIR, settings
-from app.schemas.wrapper_cv import EntidadCVOrigen
+from app.schemas.origen_cv import EntidadCVOrigen
 
 COLUMNAS_ORIGEN_CV: tuple[str, ...] = (
     "WKT",

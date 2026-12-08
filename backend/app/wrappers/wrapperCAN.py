@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import BACKEND_DIR, settings
-from app.schemas.wrapper_can import EntidadCANOrigen
+from app.schemas.origen_can import EntidadCANOrigen
 
 CAMPOS_ORIGEN_CAN: tuple[str, ...] = (
     "nif",

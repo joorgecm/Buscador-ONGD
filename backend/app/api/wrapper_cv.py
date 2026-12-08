@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from app.schemas.wrapper_cv import EntidadCVOrigen
+from app.schemas.origen_cv import EntidadCVOrigen
 from app.wrappers.wrapperCV import WrapperCV
 
 
