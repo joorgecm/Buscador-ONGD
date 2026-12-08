@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Rutas a las fuentes de datos originales (por defecto la muestra representativa en data/)
     CV_CSV_PATH: Path = BACKEND_DIR / "data" / "muestra_entidades_CV_20.csv"
-    CAT_XML_PATH: Path = BACKEND_DIR / "data" / "Entitats_ONGD_pretty.xml"
+    CAT_XML_PATH: Path = BACKEND_DIR / "data" / "demo" / "Entitats_ONGD_pretty.xml"
     MUNICIPIOS_CAT_PATH: Path = BACKEND_DIR / "data" / "municipios_cat.csv"
     CAN_JSON_PATH: Path = BACKEND_DIR / "data" / "canarias_sample.json"
 
