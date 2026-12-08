@@ -5,7 +5,15 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
 
-engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True)
+# Sin límite, con la base de datos apagada la conexión puede quedarse esperando indefinidamente.
+_argumentos_conexion = (
+    {"connect_timeout": settings.DB_CONNECT_TIMEOUT}
+    if settings.DATABASE_URL.startswith("postgresql")
+    else {}
+)
+engine = create_engine(
+    settings.DATABASE_URL, pool_pre_ping=True, connect_args=_argumentos_conexion
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 

@@ -8,15 +8,23 @@ from app.extractors.common import ErrorExtraccion, Fuente, Reparacion
 class ResumenFuenteCarga(BaseModel):
     """Resultado de ejecutar y cargar una fuente en el almacén."""
 
-    fuente: Fuente
-    extraidas: int = 0
-    insertadas: int = 0
-    omitidas_duplicado_bd: int = 0
-    errores_total: int = 0
-    errores_por_tipo: dict[str, int] = Field(default_factory=dict)
-    reparaciones_total: int = 0
-    errores: list[ErrorExtraccion] = Field(default_factory=list)
-    reparaciones: list[Reparacion] = Field(default_factory=list)
+    fuente: Fuente = Field(description="Fuente cargada.")
+    extraidas: int = Field(default=0, description="Entidades válidas obtenidas de la fuente.")
+    insertadas: int = Field(default=0, description="Entidades nuevas guardadas en el almacén.")
+    omitidas_duplicado_bd: int = Field(
+        default=0, description="Entidades no insertadas por estar ya en el almacén."
+    )
+    errores_total: int = Field(default=0, description="Número de errores detectados.")
+    errores_por_tipo: dict[str, int] = Field(
+        default_factory=dict, description="Número de errores de cada tipo."
+    )
+    reparaciones_total: int = Field(default=0, description="Número de correcciones aplicadas.")
+    errores: list[ErrorExtraccion] = Field(
+        default_factory=list, description="Detalle de los errores."
+    )
+    reparaciones: list[Reparacion] = Field(
+        default_factory=list, description="Detalle de las correcciones."
+    )
 
 
 class ProvinciaVista(BaseModel):
@@ -192,16 +200,18 @@ class SolicitudCarga(BaseModel):
 class RespuestaCarga(BaseModel):
     """Resultado de una carga: informe por fuente y totales del almacén antes y después."""
 
-    resumenes: list[ResumenFuenteCarga]
-    almacen_antes: TotalesAlmacen
-    almacen_despues: TotalesAlmacen
+    resumenes: list[ResumenFuenteCarga] = Field(
+        description="Un informe por fuente cargada, en el orden CV, CAT, CAN."
+    )
+    almacen_antes: TotalesAlmacen = Field(description="Totales del almacén antes de la carga.")
+    almacen_despues: TotalesAlmacen = Field(description="Totales del almacén después de la carga.")
 
 
 class RespuestaBorrado(BaseModel):
     """Resultado de vaciar el almacén."""
 
-    mensaje: str
+    mensaje: str = Field(description="Confirmación del borrado.")
     cache_eliminada: bool = Field(
         description="Si se ha eliminado también la caché de geocodificación."
     )
-    almacen: TotalesAlmacen
+    almacen: TotalesAlmacen = Field(description="Totales del almacén tras el borrado.")

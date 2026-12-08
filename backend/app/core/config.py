@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     # Base de datos PostgreSQL (SQLAlchemy 2.0 + psycopg v3)
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/buscador_ongd"
+    DB_CONNECT_TIMEOUT: int = 5  # segundos
 
     # Rutas a las fuentes de datos originales (por defecto la muestra representativa en data/)
     CV_CSV_PATH: Path = BACKEND_DIR / "data" / "muestra_entidades_CV_20.csv"

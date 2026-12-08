@@ -13,9 +13,9 @@ for %%P in (8000 8001 8002 8003) do (
 
 docker compose -f "%~dp0docker-compose.yml" up -d
 
-start "Wrapper CV (8001)"  cmd /k "cd /d %BACKEND% && uv run fastapi run app/api/wrapper_cv.py --port 8001"
-start "Wrapper CAT (8002)" cmd /k "cd /d %BACKEND% && uv run fastapi run app/api/wrapper_cat.py --port 8002"
-start "Wrapper CAN (8003)" cmd /k "cd /d %BACKEND% && uv run fastapi run app/api/wrapper_can.py --port 8003"
-start "API de carga (8000)" cmd /k "cd /d %BACKEND% && uv run fastapi run app/main.py --port 8000"
+start "Wrapper CV (8001)"  cmd /k "cd /d %BACKEND% && uv run fastapi run app/api/wrapper_cv.py --host 127.0.0.1 --port 8001"
+start "Wrapper CAT (8002)" cmd /k "cd /d %BACKEND% && uv run fastapi run app/api/wrapper_cat.py --host 127.0.0.1 --port 8002"
+start "Wrapper CAN (8003)" cmd /k "cd /d %BACKEND% && uv run fastapi run app/api/wrapper_can.py --host 127.0.0.1 --port 8003"
+start "API de carga (8000)" cmd /k "cd /d %BACKEND% && uv run fastapi run app/main.py --host 127.0.0.1 --port 8000"
 
 echo APIs arrancando. Documentacion de la API de carga: http://127.0.0.1:8000/docs
