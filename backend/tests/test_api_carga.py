@@ -188,3 +188,31 @@ def test_503_si_la_sesion_falla(client: TestClient) -> None:
 def test_contar_almacen(session_factory) -> None:
     with session_factory() as db:
         assert contar_almacen(db).entidades == 0
+
+
+def test_openapi_documenta_campos_ejemplos_y_errores() -> None:
+    esquema = app.openapi()
+
+    for nombre in (
+        "SolicitudCarga",
+        "RespuestaCarga",
+        "RespuestaBorrado",
+        "ResumenFuenteCarga",
+        "TotalesAlmacen",
+        "ErrorExtraccion",
+        "Reparacion",
+    ):
+        propiedades = esquema["components"]["schemas"][nombre]["properties"]
+        sin_descripcion = [p for p, v in propiedades.items() if not v.get("description")]
+        assert not sin_descripcion, (nombre, sin_descripcion)
+
+    carga = esquema["paths"]["/carga"]["post"]
+    assert set(carga["requestBody"]["content"]["application/json"]["examples"]) == {
+        "cv",
+        "cat",
+        "can",
+        "todas",
+        "ninguna",
+    }
+    for codigo in ("409", "503"):
+        assert carga["responses"][codigo]["content"]["application/json"]["example"]["detail"]

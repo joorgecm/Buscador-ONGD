@@ -35,20 +35,26 @@ class EntidadExtraida(BaseModel):
 
 
 class ErrorExtraccion(BaseModel):
-    fuente: Fuente
-    fila: int | None
-    campo: str
-    tipo: TipoError
-    motivo: str
+    """Problema detectado en un dato de una fuente."""
+
+    fuente: Fuente = Field(description="Fuente en la que se ha detectado.")
+    fila: int | None = Field(description="Registro afectado; nulo si afecta a la fuente entera.")
+    campo: str = Field(description="Campo afectado.")
+    tipo: TipoError = Field(description="Categoría del error.")
+    motivo: str = Field(description="Explicación del error.")
 
 
 class Reparacion(BaseModel):
-    fuente: Fuente
-    fila: int | None
-    campo: str
-    valor_antes: str | None
-    valor_despues: str | None
-    regla: str
+    """Corrección aplicada automáticamente a un dato antes de cargarlo."""
+
+    fuente: Fuente = Field(description="Fuente del dato corregido.")
+    fila: int | None = Field(
+        description="Registro afectado; nulo si no corresponde a uno concreto."
+    )
+    campo: str = Field(description="Campo corregido.")
+    valor_antes: str | None = Field(description="Valor original.")
+    valor_despues: str | None = Field(description="Valor tras la corrección.")
+    regla: str = Field(description="Regla de limpieza aplicada.")
 
 
 class ResultadoExtraccion(BaseModel):
