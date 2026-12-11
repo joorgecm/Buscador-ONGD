@@ -12,7 +12,6 @@ from app.extractors.common import EntidadExtraida, Fuente, ResultadoExtraccion, 
 from app.models import Ambito
 from app.services.carga import (
     cargar_resultado_en_bd,
-    limpiar_geocache,
     obtener_estado_almacen,
     vaciar_almacen,
 )
@@ -90,19 +89,8 @@ def test_cargar_resultado_reutiliza_geo_y_detecta_duplicados_en_bd() -> None:
         assert vacio.total_entidades == 0
 
 
-def test_limpiar_geocache(tmp_path: Path) -> None:
-    cache = tmp_path / "geocache.json"
-    assert limpiar_geocache(cache) is False
-
-    cache.write_text("{}", encoding="utf-8")
-    assert limpiar_geocache(cache) is True
-    assert not cache.exists()
-
-
-def test_cli_ejecutar_demo_con_reset_cache_y_report_md_json(tmp_path: Path) -> None:
+def test_cli_ejecutar_demo_con_report_md_json(tmp_path: Path) -> None:
     session_factory = _crear_session_factory()
-    cache = tmp_path / "geocache.json"
-    cache.write_text('{"k": {}}', encoding="utf-8")
 
     can_json = tmp_path / "can_demo.json"
     can_json.write_text(
@@ -146,14 +134,11 @@ def test_cli_ejecutar_demo_con_reset_cache_y_report_md_json(tmp_path: Path) -> N
         fuente="can",
         clientes={"can": cliente_can(can_json)},
         reset=True,
-        reset_cache=True,
         usar_scraper=False,
         report_out=reporte_md,
         session_factory=session_factory,
-        cache_path=cache,
     )
 
-    assert not cache.exists()
     assert informe.estado_inicial.total_entidades == 0
     assert informe.estado_final.total_entidades == 1
     assert informe.estado_final.entidades[0].nombre == "Entidad Demo Canarias"
@@ -187,8 +172,6 @@ def test_cli_main_solo_estado_con_parser(monkeypatch) -> None:
 
 def test_cli_menu_interactivo(tmp_path: Path) -> None:
     session_factory = _crear_session_factory()
-    cache = tmp_path / "geocache.json"
-    cache.write_text("{}", encoding="utf-8")
 
     can_json = tmp_path / "datos-abiertos-csv-segundo-trimestre26.json"
     can_json.write_text(
@@ -220,12 +203,11 @@ def test_cli_menu_interactivo(tmp_path: Path) -> None:
     informe_md = tmp_path / "menu_informe.md"
     entradas = iter(
         [
-            "9",  # Desactivar scraper
-            "7",  # Resetear caché
+            "8",  # Desactivar scraper
             "3",
             "s",  # Cargar CAN vaciando BD
             "5",  # Ver estado BD
-            "8",
+            "7",
             str(informe_md),  # Guardar informe
             "6",
             "s",  # Vaciar BD
@@ -237,11 +219,9 @@ def test_cli_menu_interactivo(tmp_path: Path) -> None:
         clientes={"can": cliente_can(can_json)},
         input_fn=lambda _: next(entradas),
         session_factory=session_factory,
-        cache_path=cache,
     )
 
     assert codigo == 0
-    assert not cache.exists()
     assert informe_md.is_file()
     assert "Entidad Menu Demo" in informe_md.read_text(encoding="utf-8")
     with session_factory() as db:

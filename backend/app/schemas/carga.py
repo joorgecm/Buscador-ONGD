@@ -189,6 +189,12 @@ class SolicitudCarga(BaseModel):
     cv: bool = Field(default=False, description="Cargar la Comunitat Valenciana.")
     cat: bool = Field(default=False, description="Cargar Catalunya.")
     can: bool = Field(default=False, description="Cargar Canarias.")
+    ver_navegador: bool = Field(
+        default=False,
+        description=(
+            "Abrir Chrome visible para ver el scraper Selenium en directo (más lento)."
+        ),
+    )
 
     @model_validator(mode="after")
     def _al_menos_una_fuente(self) -> "SolicitudCarga":
@@ -207,11 +213,18 @@ class RespuestaCarga(BaseModel):
     almacen_despues: TotalesAlmacen = Field(description="Totales del almacén después de la carga.")
 
 
+class RespuestaCancelacion(BaseModel):
+    """Resultado de pedir que se cancele la carga en curso."""
+
+    cancelada: bool = Field(description="Si había una carga en curso y se ha pedido pararla.")
+    detenida: bool = Field(
+        description="Si el servidor ya ha liberado la carga y se puede lanzar otra."
+    )
+    mensaje: str = Field(description="Explicación para mostrar al usuario.")
+
+
 class RespuestaBorrado(BaseModel):
     """Resultado de vaciar el almacén."""
 
     mensaje: str = Field(description="Confirmación del borrado.")
-    cache_eliminada: bool = Field(
-        description="Si se ha eliminado también la caché de geocodificación."
-    )
     almacen: TotalesAlmacen = Field(description="Totales del almacén tras el borrado.")

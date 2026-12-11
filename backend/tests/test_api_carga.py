@@ -1,6 +1,7 @@
 """Tests de la API de carga (POST /carga y DELETE /almacen)."""
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -141,19 +142,7 @@ def test_borrar_almacen(client: TestClient) -> None:
 
     assert resp.status_code == 200
     cuerpo = resp.json()
-    assert cuerpo["cache_eliminada"] is False
     assert cuerpo["almacen"] == {"provincias": 0, "localidades": 0, "entidades": 0}
-
-
-def test_borrar_almacen_con_cache(client: TestClient, monkeypatch) -> None:
-    llamadas: list[bool] = []
-    monkeypatch.setattr(api_carga, "limpiar_geocache", lambda: llamadas.append(True) or True)
-
-    resp = client.delete("/almacen", params={"limpiar_cache": True})
-
-    assert resp.status_code == 200
-    assert resp.json()["cache_eliminada"] is True
-    assert llamadas == [True]
 
 
 def test_409_si_hay_una_operacion_en_curso(client: TestClient) -> None:
@@ -212,7 +201,79 @@ def test_openapi_documenta_campos_ejemplos_y_errores() -> None:
         "cat",
         "can",
         "todas",
+        "selenium_visible",
         "ninguna",
     }
     for codigo in ("409", "503"):
         assert carga["responses"][codigo]["content"]["application/json"]["example"]["detail"]
+
+
+def test_ver_navegador_abre_selenium_visible_solo_en_las_fuentes_pedidas(
+    client: TestClient, extractores: dict[str, ExtractorFalso]
+) -> None:
+    resp = client.post("/carga", json={"cat": True, "ver_navegador": True})
+
+    assert resp.status_code == 200
+    assert extractores["cat"].headless is False
+    assert extractores["cat"].usar_scraper is True
+    assert not hasattr(extractores["cv"], "headless")
+
+
+def test_sin_ver_navegador_no_cambia_el_modo_de_selenium(
+    client: TestClient, extractores: dict[str, ExtractorFalso]
+) -> None:
+    assert client.post("/carga", json={"cv": True}).status_code == 200
+    assert not hasattr(extractores["cv"], "headless")
+
+
+def test_cancelar_sin_carga_en_curso(client: TestClient) -> None:
+    resp = client.post("/carga/cancelar")
+
+    assert resp.status_code == 200
+    assert resp.json()["cancelada"] is False
+    assert resp.json()["detenida"] is True
+
+
+def test_cancelar_para_la_carga_y_libera_el_almacen(
+    client: TestClient, extractores: dict[str, ExtractorFalso]
+) -> None:
+    import threading
+
+    empezada = threading.Event()
+
+    class ExtractorLento(ExtractorFalso):
+        def extraer(self) -> ResultadoExtraccion:
+            empezada.set()
+            # Simula la geocodificación: espera hasta que se cancele.
+            self.cancelacion.esperar(10)
+            self.cancelacion.comprobar()
+            raise AssertionError("no se ha cancelado")
+
+    extractores["cv"] = ExtractorLento(Fuente.CV, ["CV uno"])
+    respuesta: dict[str, Any] = {}
+
+    def lanzar() -> None:
+        respuesta["carga"] = client.post("/carga", json={"cv": True, "cat": True})
+
+    hilo = threading.Thread(target=lanzar)
+    hilo.start()
+    assert empezada.wait(5)
+
+    cancelacion = client.post("/carga/cancelar")
+    hilo.join(5)
+
+    assert cancelacion.status_code == 200
+    assert cancelacion.json() == {
+        "cancelada": True,
+        "detenida": True,
+        "mensaje": "Carga cancelada. Ya puedes lanzar otra.",
+    }
+    assert respuesta["carga"].status_code == 409
+    assert respuesta["carga"].json()["detail"] == "Carga cancelada."
+    assert not api_carga._bloqueo_almacen.locked()
+
+    # Se puede relanzar en seguida sin el 409 de "otra carga en curso".
+    extractores["cv"] = ExtractorFalso(Fuente.CV, ["CV uno"])
+    relanzada = client.post("/carga", json={"cv": True, "cat": True})
+    assert relanzada.status_code == 200
+    assert [r["fuente"] for r in relanzada.json()["resumenes"]] == ["CV", "CAT"]

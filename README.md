@@ -13,7 +13,7 @@ Proyecto de Integración de Sistemas de Información (**IEI**) para la extracci�
 | :--- | :--- | :--- |
 | **Lenguaje Back-end** | Python 3.12 (`uv`) | Extractores, scraper, wrappers y APIs en un solo lenguaje |
 | **Extractores** | `csv`/`pandas` (CV), `lxml` (CAT), `json` (CAN) | Leer cada fuente y producir el formato común, errores y reparaciones |
-| **Scraper** | `selenium` (Chrome headless) | Obtener código postal y coordenadas con caché en archivo |
+| **Scraper** | `selenium` (Chrome headless) | Obtener código postal y coordenadas |
 | **Respaldo Scraper** | `httpx` (CartoCiudad / Nominatim) | Fallback automático si Selenium falla |
 | **Coordenadas** | `pyproj` | Conversión y verificación local `EPSG:25830` a `WGS84` |
 | **LLM** | `groq` | Clasificación del ámbito de las entidades de Catalunya |
@@ -34,7 +34,6 @@ Buscador-ONGD/
 ├── backend/                    # Proyecto Python gestionado con uv
 │   ├── pyproject.toml          # Dependencias y configuración de Ruff / Pytest
 │   ├── .env.example            # Plantilla de variables de entorno (DB, GROQ_API_KEY)
-│   ├── cache/                  # Caché en disco para consultas de Selenium y Groq
 │   ├── data/                   # Fuentes de datos originales (CSV, XML, JSON)
 │   ├── tests/                  # Tests unitarios e integración con pytest
 │   └── app/
@@ -85,9 +84,6 @@ Desde la raíz del proyecto, con el `.env` ya creado (punto 1 de abajo):
 
 # Vacía el almacén (no se puede deshacer; requiere la API de carga encendida)
 Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen"
-
-# Vacía el almacén y borra también la caché de geocodificación
-Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen?limpiar_cache=true"
 ```
 
 #### Atajos en Git Bash
@@ -101,9 +97,6 @@ Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen?limpiar_cac
 
 # Vaciar el almacén
 curl -X DELETE http://127.0.0.1:8000/almacen
-
-# Vaciar el almacén y la caché de geocodificación
-curl -X DELETE "http://127.0.0.1:8000/almacen?limpiar_cache=true"
 ```
 
 Por defecto se cargan muestras pequeñas de cada fuente. Para usar los ficheros completos,

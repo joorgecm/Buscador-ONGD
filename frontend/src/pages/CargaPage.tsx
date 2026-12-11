@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { borrarAlmacen, cargarFuentes } from '../services/api'
+import { borrarAlmacen, cancelarCarga, cargarFuentes } from '../services/api'
 import type {
   RespuestaBorrado,
   RespuestaCarga,
@@ -8,7 +8,7 @@ import type {
   TotalesAlmacen,
 } from '../types'
 
-type Clave = keyof SolicitudCarga
+type Clave = 'cv' | 'cat' | 'can'
 
 const FUENTES: { clave: Clave; etiqueta: string }[] = [
   { clave: 'cat', etiqueta: 'Catalunya' },
@@ -91,8 +91,10 @@ function InformeFuente({ r }: { r: ResumenFuenteCarga }) {
 
 export default function CargaPage() {
   const [seleccion, setSeleccion] = useState<SolicitudCarga>(SIN_SELECCION)
+  const [verNavegador, setVerNavegador] = useState(false)
   const [cargando, setCargando] = useState(false)
   const [borrando, setBorrando] = useState(false)
+  const [cancelando, setCancelando] = useState(false)
   const [resultado, setResultado] = useState<RespuestaCarga | null>(null)
   const [borrado, setBorrado] = useState<RespuestaBorrado | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -101,7 +103,7 @@ export default function CargaPage() {
 
   const todas = seleccion.cv && seleccion.cat && seleccion.can
   const ninguna = !seleccion.cv && !seleccion.cat && !seleccion.can
-  const ocupado = cargando || borrando
+  const ocupado = cargando || borrando || cancelando
 
   const alternar = (clave: Clave) =>
     setSeleccion((s) => ({ ...s, [clave]: !s[clave] }))
@@ -118,14 +120,12 @@ export default function CargaPage() {
     setBorrado(null)
     setResultado(null)
     try {
-      setResultado(await cargarFuentes(seleccion, ctrl.signal))
+      setResultado(
+        await cargarFuentes({ ...seleccion, ver_navegador: verNavegador }, ctrl.signal),
+      )
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setAviso(
-          'Carga cancelada en el navegador. El servidor puede haber terminado de cargar; ' +
-            'comprueba el estado del almacén volviendo a cargar.',
-        )
-      } else {
+      // Si se ha abortado, el aviso lo pone `cancelar` cuando responde el servidor.
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
         setError(err instanceof Error ? err.message : 'Error desconocido')
       }
     } finally {
@@ -134,9 +134,26 @@ export default function CargaPage() {
     }
   }
 
-  const cancelar = () => {
-    if (cargando) controlador.current?.abort()
-    else setSeleccion(SIN_SELECCION)
+  const cancelar = async () => {
+    if (!cargando) {
+      setSeleccion(SIN_SELECCION)
+      return
+    }
+    setCancelando(true)
+    setError(null)
+    controlador.current?.abort()
+    try {
+      const r = await cancelarCarga()
+      setAviso(
+        r.cancelada
+          ? `${r.mensaje} Las fuentes que ya habían terminado se quedan en el almacén.`
+          : r.mensaje,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cancelar la carga')
+    } finally {
+      setCancelando(false)
+    }
   }
 
   const borrar = async () => {
@@ -185,14 +202,36 @@ export default function CargaPage() {
           </div>
         </fieldset>
 
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={verNavegador}
+            onClick={() => setVerNavegador((v) => !v)}
+            disabled={ocupado}
+            className={`px-4 py-2 text-sm rounded-lg border disabled:opacity-50 cursor-pointer ${
+              verNavegador
+                ? 'border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            Ver Selenium en directo: {verNavegador ? 'Sí' : 'No'}
+          </button>
+          <p className="text-xs text-slate-500">
+            {verNavegador
+              ? 'Se abrirá Chrome y verás cómo el scraper rellena Nominatim. Va más lento.'
+              : 'Selenium trabaja en segundo plano (sin ventana).'}
+          </p>
+        </div>
+
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
             onClick={cancelar}
-            disabled={borrando || (!cargando && ninguna)}
+            disabled={borrando || cancelando || (!cargando && ninguna)}
             className="px-4 py-2 text-sm rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
-            Cancelar
+            {cancelando ? 'Cancelando…' : 'Cancelar'}
           </button>
           <button
             type="button"
@@ -216,9 +255,13 @@ export default function CargaPage() {
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-4">
         <h2 className="text-lg font-semibold text-slate-800">Resultados de la carga</h2>
 
-        {cargando && (
+        {cancelando && (
+          <p className="text-sm text-slate-500">Deteniendo la carga en el servidor…</p>
+        )}
+        {cargando && !cancelando && (
           <p className="text-sm text-slate-500">
             Cargando… la geocodificación puede tardar varios minutos.
+            {verNavegador && ' Mira la ventana de Chrome que ha abierto Selenium.'}
           </p>
         )}
         {error && (
@@ -233,10 +276,7 @@ export default function CargaPage() {
         )}
         {borrado && (
           <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
-            <p>
-              {borrado.mensaje}
-              {borrado.cache_eliminada && ' Caché de geocodificación eliminada.'}
-            </p>
+            <p>{borrado.mensaje}</p>
             <Totales titulo="Almacén" t={borrado.almacen} />
           </div>
         )}
@@ -249,7 +289,7 @@ export default function CargaPage() {
             ))}
           </div>
         )}
-        {!cargando && !error && !aviso && !borrado && !resultado && (
+        {!cargando && !cancelando && !error && !aviso && !borrado && !resultado && (
           <p className="text-sm text-slate-500">Aún no se ha lanzado ninguna carga.</p>
         )}
       </div>
