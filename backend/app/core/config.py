@@ -27,8 +27,7 @@ class Settings(BaseSettings):
     WRAPPER_CAN_URL: str = "http://127.0.0.1:8003"
     WRAPPER_TIMEOUT: float = 60.0
 
-    # Scraper y caché de geocodificación
-    GEOCACHE_PATH: Path = BACKEND_DIR / "cache" / "geocache.json"
+    # Scraper de geocodificación
     USAR_SELENIUM: bool = True
     SELENIUM_HEADLESS: bool = True
 

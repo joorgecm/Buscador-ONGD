@@ -15,14 +15,13 @@ from pathlib import Path
 import httpx
 from sqlalchemy.orm import Session
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
 from app.db.session import SessionLocal
 from app.extractors import ExtractorCAN, ExtractorCAT, ExtractorCV
 from app.extractors.common import ResultadoExtraccion
 from app.schemas.carga import EstadoAlmacen, InformeCarga, ResumenFuenteCarga
 from app.services.carga import (
     cargar_resultado_en_bd,
-    limpiar_geocache,
     obtener_estado_almacen,
     vaciar_almacen,
 )
@@ -120,20 +119,13 @@ def ejecutar_demo(
     can_url: str | None = None,
     clientes: dict[str, httpx.Client] | None = None,
     reset: bool = False,
-    reset_cache: bool = False,
     usar_scraper: bool = True,
     solo_estado: bool = False,
     report_out: Path | None = None,
     session_factory: Callable[[], Session] | None = None,
-    cache_path: Path | str | None = None,
 ) -> InformeCarga:
     """Orquesta la limpieza opcional, extracción, carga en BD y generación del informe."""
     factory = session_factory or SessionLocal
-    if reset_cache:
-        eliminada = limpiar_geocache(cache_path)
-        estado_cache = "eliminada" if eliminada else "no existía"
-        print(f"Caché de geocodificación {estado_cache}.")
-
     with factory() as db:
         if reset:
             vaciar_almacen(db)
@@ -194,11 +186,6 @@ def _crear_parser() -> argparse.ArgumentParser:
         help="Vacía las tablas de PostgreSQL antes de cargar (empezar con BD vacía).",
     )
     parser.add_argument(
-        "--reset-cache",
-        action="store_true",
-        help="Elimina el archivo de caché de geocodificación (geocache.json) antes de ejecutar.",
-    )
-    parser.add_argument(
         "--sin-scraper",
         action="store_true",
         help="Desactiva el scraper de geocodificación (usar_scraper=False).",
@@ -220,11 +207,6 @@ def _crear_parser() -> argparse.ArgumentParser:
         help="Abre el menú interactivo de demo.",
     )
     return parser
-
-
-def _ruta_cache_efectiva(cache_path: Path | str | None) -> Path:
-    ruta = Path(cache_path) if cache_path is not None else settings.GEOCACHE_PATH
-    return ruta if ruta.is_absolute() else BACKEND_DIR / ruta
 
 
 def _leer_estado_seguro(session_factory: Callable[[], Session]) -> str:
@@ -251,7 +233,6 @@ def _ejecutar_carga_desde_menu(
     usar_scraper: bool,
     input_fn: Callable[[str], str],
     session_factory: Callable[[], Session],
-    cache_path: Path | str | None,
     clientes: dict[str, httpx.Client] | None,
 ) -> InformeCarga | None:
     reset = _preguntar_si_no(input_fn, "¿Vaciar la BD antes de cargar? [s/N]: ")
@@ -262,7 +243,6 @@ def _ejecutar_carga_desde_menu(
             reset=reset,
             usar_scraper=usar_scraper,
             session_factory=session_factory,
-            cache_path=cache_path,
         )
     except Exception as exc:
         print(f"\n[ERROR] No se pudo completar la carga: {exc}")
@@ -273,14 +253,12 @@ def ejecutar_menu(
     *,
     input_fn: Callable[[str], str] = input,
     session_factory: Callable[[], Session] | None = None,
-    cache_path: Path | str | None = None,
     clientes: dict[str, httpx.Client] | None = None,
 ) -> int:
     """Menú interactivo sencillo para ejecutar la demo sin comandos largos."""
     factory = session_factory or SessionLocal
     usar_scraper = True
     ultimo_informe: InformeCarga | None = None
-    ruta_cache = _ruta_cache_efectiva(cache_path)
 
     acciones_fuente = {"1": "cv", "2": "cat", "3": "can", "4": "all"}
 
@@ -289,7 +267,6 @@ def ejecutar_menu(
             f"wrappers CV {settings.WRAPPER_CV_URL} | CAT {settings.WRAPPER_CAT_URL} "
             f"| CAN {settings.WRAPPER_CAN_URL}"
         )
-        cache_txt = "presente" if ruta_cache.is_file() else "vacía"
         scraper_txt = "activado" if usar_scraper else "desactivado"
         estado_txt = _leer_estado_seguro(factory)
 
@@ -298,7 +275,7 @@ def ejecutar_menu(
         print("=" * 62)
         print(f"  Origen  : {origen_txt}")
         print(f"  BD      : {estado_txt}")
-        print(f"  Caché   : {cache_txt} ({ruta_cache.name}) | Scraper: {scraper_txt}")
+        print(f"  Scraper : {scraper_txt}")
         print("-" * 62)
         print("  1. Cargar Comunitat Valenciana (CV)")
         print("  2. Cargar Catalunya (CAT)")
@@ -306,9 +283,8 @@ def ejecutar_menu(
         print("  4. Cargar TODAS las fuentes (CV + CAT + CAN)")
         print("  5. Ver qué hay ahora en la BD")
         print("  6. Vaciar BD (TRUNCATE + RESET IDENTITY)")
-        print("  7. Resetear caché de geocodificación (geocache.json)")
-        print("  8. Guardar informe en Markdown (.md)")
-        print("  9. Activar o desactivar el scraper")
+        print("  7. Guardar informe en Markdown (.md)")
+        print("  8. Activar o desactivar el scraper")
         print("  0. Salir")
         print("=" * 62)
 
@@ -324,7 +300,6 @@ def ejecutar_menu(
                 usar_scraper=usar_scraper,
                 input_fn=input_fn,
                 session_factory=factory,
-                cache_path=cache_path,
                 clientes=clientes,
             )
             if informe is not None:
@@ -334,7 +309,6 @@ def ejecutar_menu(
                 ultimo_informe = ejecutar_demo(
                     solo_estado=True,
                     session_factory=factory,
-                    cache_path=cache_path,
                 )
             except Exception as exc:
                 print(f"\n[ERROR] No se pudo consultar la BD: {exc}")
@@ -347,15 +321,11 @@ def ejecutar_menu(
                 except Exception as exc:
                     print(f"\n[ERROR] No se pudo vaciar la BD: {exc}")
         elif opcion == "7":
-            eliminada = limpiar_geocache(cache_path)
-            print("Caché eliminada." if eliminada else "La caché ya estaba vacía.")
-        elif opcion == "8":
             if ultimo_informe is None:
                 try:
                     ultimo_informe = ejecutar_demo(
                         solo_estado=True,
                         session_factory=factory,
-                        cache_path=cache_path,
                     )
                 except Exception as exc:
                     print(f"\n[ERROR] No se pudo generar el informe: {exc}")
@@ -363,11 +333,11 @@ def ejecutar_menu(
             destino_raw = input_fn("Ruta del informe [informe_demo.md]: ").strip()
             destino = Path(destino_raw) if destino_raw else Path("informe_demo.md")
             _exportar_informe(ultimo_informe, destino)
-        elif opcion == "9":
+        elif opcion == "8":
             usar_scraper = not usar_scraper
             print(f"Scraper {'activado' if usar_scraper else 'desactivado'}.")
         else:
-            print("Opción no válida. Elige un número del 0 al 9.")
+            print("Opción no válida. Elige un número del 0 al 8.")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -385,7 +355,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         cat_url=args.cat_url,
         can_url=args.can_url,
         reset=args.reset,
-        reset_cache=args.reset_cache,
         usar_scraper=not args.sin_scraper,
         solo_estado=args.solo_estado,
         report_out=args.report_out,

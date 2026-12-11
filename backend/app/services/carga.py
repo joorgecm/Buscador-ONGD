@@ -1,12 +1,10 @@
 """Servicio de carga al almacén PostgreSQL a partir de `ResultadoExtraccion`."""
 
 from collections import Counter
-from pathlib import Path
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
-from app.core.config import BACKEND_DIR, settings
 from app.extractors.common import EntidadExtraida, ResultadoExtraccion
 from app.models.almacen import Entidad, Localidad, Provincia
 from app.schemas.carga import (
@@ -17,20 +15,6 @@ from app.schemas.carga import (
     ResumenFuenteCarga,
     TotalesAlmacen,
 )
-
-
-def limpiar_geocache(cache_path: Path | str | None = None) -> bool:
-    """Elimina el archivo de caché de geocodificación si existe.
-
-    Retorna `True` si existía y se eliminó, o `False` si no estaba presente.
-    """
-    ruta = Path(cache_path) if cache_path is not None else settings.GEOCACHE_PATH
-    if not ruta.is_absolute():
-        ruta = BACKEND_DIR / ruta
-    if ruta.is_file():
-        ruta.unlink()
-        return True
-    return False
 
 
 def vaciar_almacen(db: Session) -> None:

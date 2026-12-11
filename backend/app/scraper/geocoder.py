@@ -1,8 +1,8 @@
-import json
+import os
 import re
+import subprocess
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -15,7 +15,8 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support import expected_conditions as ec
 from selenium.webdriver.support.ui import WebDriverWait
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.cancelacion import ControlCancelacion
+from app.core.config import settings
 
 NOMINATIM_UI_SEARCH = "https://nominatim.openstreetmap.org/ui/search.html"
 NOMINATIM_UI_REVERSE = "https://nominatim.openstreetmap.org/ui/reverse.html"
@@ -95,25 +96,27 @@ class ScraperGeo:
     def __init__(
         self,
         *,
-        cache_path: Path | str | None = None,
         usar_selenium: bool | None = None,
         headless: bool | None = None,
         timeout: float = 10.0,
         min_intervalo_seg: float = 1.0,
+        pausa_visible_seg: float = 1.0,
+        cancelacion: ControlCancelacion | None = None,
     ) -> None:
-        ruta = Path(cache_path) if cache_path is not None else settings.GEOCACHE_PATH
-        if not ruta.is_absolute():
-            ruta = BACKEND_DIR / ruta
-        self.cache_path = ruta
         self.usar_selenium = settings.USAR_SELENIUM if usar_selenium is None else usar_selenium
         self.headless = settings.SELENIUM_HEADLESS if headless is None else headless
         self.timeout = timeout
         self.min_intervalo_seg = min_intervalo_seg
+        # Con el navegador visible se hace una pausa tras cada paso para poder seguirlo.
+        self.pausa_visible_seg = pausa_visible_seg
 
         self._driver: WebDriver | None = None
         self._selenium_disponible: bool = True
         self._ultima_peticion_ts: float = 0.0
-        self._cache: dict[str, dict[str, Any]] = self._cargar_cache()
+        # Si se cancela la carga, `abortar()` corta al momento lo que esté haciendo Chrome.
+        self.cancelacion = cancelacion
+        if cancelacion is not None:
+            cancelacion.registrar(self)
 
     def __enter__(self) -> Self:
         return self
@@ -135,43 +138,50 @@ class ScraperGeo:
             finally:
                 self._driver = None
 
-    def _cargar_cache(self) -> dict[str, dict[str, Any]]:
-        if not self.cache_path.is_file():
-            return {}
-        try:
-            datos = json.loads(self.cache_path.read_text(encoding="utf-8"))
-            return datos if isinstance(datos, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
+    def abortar(self) -> None:
+        """Mata chromedriver y su Chrome al momento (se llama desde otro hilo al cancelar).
 
-    def _guardar_cache(self) -> None:
+        `quit()` no sirve aquí: espera a que acabe la orden de Selenium en curso, que puede
+        tardar hasta el timeout de carga de página. Al matar el proceso, esa orden falla en el
+        acto y la carga ve la cancelación.
+        """
+        driver, self._driver = self._driver, None
+        if driver is None:
+            return
+        proceso = getattr(getattr(driver, "service", None), "process", None)
+        pid = getattr(proceso, "pid", None)
+        if not isinstance(pid, int):
+            return
         try:
-            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            contenido = json.dumps(self._cache, ensure_ascii=False, indent=2, sort_keys=True)
-            self.cache_path.write_text(contenido, encoding="utf-8")
-        except OSError:
+            if os.name == "nt":
+                comando = ["taskkill", "/F", "/T", "/PID", str(pid)]
+            else:
+                comando = ["pkill", "-KILL", "-P", str(pid)]
+            subprocess.run(comando, capture_output=True, timeout=5, check=False)
+            if proceso is not None and os.name != "nt":
+                proceso.kill()
+        except (OSError, subprocess.SubprocessError):
             pass
 
     def _respetar_rate_limit(self) -> None:
         restante = self.min_intervalo_seg - (time.monotonic() - self._ultima_peticion_ts)
         if restante > 0:
-            time.sleep(restante)
+            self._esperar(restante)
         self._ultima_peticion_ts = time.monotonic()
 
-    @staticmethod
-    def _clave_cache(
-        direccion: str | None,
-        municipio: str,
-        provincia: str,
-        latitud: float | None,
-        longitud: float | None,
-    ) -> str:
-        if latitud is not None and longitud is not None:
-            return f"rev:{latitud:.5f},{longitud:.5f}"
-        dir_norm = limpiar_direccion_busqueda(direccion).casefold()
-        mun_norm = _limpiar_toponimo(municipio).casefold()
-        prov_norm = _limpiar_toponimo(provincia).casefold()
-        return f"fwd:{dir_norm}|{mun_norm}|{prov_norm}"
+    def _pausa_demo(self) -> None:
+        if not self.headless and self.pausa_visible_seg > 0:
+            self._esperar(self.pausa_visible_seg)
+
+    def _esperar(self, segundos: float) -> None:
+        if self.cancelacion is not None:
+            self.cancelacion.esperar(segundos)
+        else:
+            time.sleep(segundos)
+
+    def _comprobar_cancelacion(self) -> None:
+        if self.cancelacion is not None:
+            self.cancelacion.comprobar()
 
     def geocodificar(
         self,
@@ -182,15 +192,7 @@ class ScraperGeo:
         latitud: float | None = None,
         longitud: float | None = None,
     ) -> DatosGeo:
-        clave = self._clave_cache(direccion, municipio, provincia, latitud, longitud)
-        if clave in self._cache:
-            entrada = self._cache[clave]
-            return DatosGeo(
-                codigo_postal=entrada.get("codigo_postal"),
-                latitud=entrada.get("latitud"),
-                longitud=entrada.get("longitud"),
-            )
-
+        self._comprobar_cancelacion()
         resultado = DatosGeo(latitud=latitud, longitud=longitud)
 
         if latitud is not None and longitud is not None:
@@ -206,16 +208,8 @@ class ScraperGeo:
                 resultado.latitud = respaldo_dir.latitud
                 resultado.longitud = respaldo_dir.longitud
 
-        if resultado.codigo_postal is not None or (
-            resultado.latitud is not None and resultado.longitud is not None
-        ):
-            self._cache[clave] = {
-                "codigo_postal": resultado.codigo_postal,
-                "latitud": resultado.latitud,
-                "longitud": resultado.longitud,
-            }
-            self._guardar_cache()
-
+        # No devolver un resultado a medias de una carga cancelada.
+        self._comprobar_cancelacion()
         return resultado
 
     def _obtener_driver(self) -> WebDriver | None:
@@ -293,6 +287,7 @@ class ScraperGeo:
         return DatosGeo()
 
     def _inversa_selenium(self, latitud: float, longitud: float) -> DatosGeo:
+        self._comprobar_cancelacion()
         driver = self._obtener_driver()
         if driver is None:
             return DatosGeo(latitud=latitud, longitud=longitud)
@@ -310,11 +305,13 @@ class ScraperGeo:
             input_lat.send_keys(f"{latitud:.6f}")
             input_lon.clear()
             input_lon.send_keys(f"{longitud:.6f}")
+            self._pausa_demo()
             boton.click()
 
             wait.until(
                 ec.presence_of_element_located((By.CSS_SELECTOR, "#searchresults .result, #intro"))
             )
+            self._pausa_demo()
             resultados = driver.find_elements(By.CSS_SELECTOR, "#searchresults .result")
             if not resultados:
                 return DatosGeo(latitud=latitud, longitud=longitud)
@@ -326,6 +323,7 @@ class ScraperGeo:
             return DatosGeo(latitud=latitud, longitud=longitud)
 
     def _directa_selenium(self, consulta: str) -> DatosGeo:
+        self._comprobar_cancelacion()
         driver = self._obtener_driver()
         if driver is None:
             return DatosGeo()
@@ -340,6 +338,7 @@ class ScraperGeo:
 
             input_q.clear()
             input_q.send_keys(consulta)
+            self._pausa_demo()
             boton.click()
 
             wait.until(
@@ -347,6 +346,7 @@ class ScraperGeo:
                     (By.CSS_SELECTOR, "#searchresults .result, .noresults")
                 )
             )
+            self._pausa_demo()
             resultados = driver.find_elements(By.CSS_SELECTOR, "#searchresults .result")
             if not resultados:
                 return DatosGeo()
@@ -375,6 +375,7 @@ class ScraperGeo:
             return None, None
 
     def _inversa_nominatim_http(self, latitud: float, longitud: float) -> DatosGeo:
+        self._comprobar_cancelacion()
         try:
             self._respetar_rate_limit()
             resp = httpx.get(
@@ -398,6 +399,7 @@ class ScraperGeo:
             return DatosGeo(latitud=latitud, longitud=longitud)
 
     def _directa_nominatim_http(self, consulta: str) -> DatosGeo:
+        self._comprobar_cancelacion()
         try:
             self._respetar_rate_limit()
             resp = httpx.get(
@@ -427,6 +429,7 @@ class ScraperGeo:
             return DatosGeo()
 
     def _inversa_cartociudad_http(self, latitud: float, longitud: float) -> DatosGeo:
+        self._comprobar_cancelacion()
         data = self._peticion_cartociudad(
             CARTOCIUDAD_API_REVERSE, {"lat": f"{latitud:.6f}", "lon": f"{longitud:.6f}"}
         )
@@ -436,6 +439,7 @@ class ScraperGeo:
         return DatosGeo(codigo_postal=cp, latitud=latitud, longitud=longitud)
 
     def _directa_cartociudad_http(self, consulta: str) -> DatosGeo:
+        self._comprobar_cancelacion()
         data = self._peticion_cartociudad(CARTOCIUDAD_API_FIND, {"q": consulta})
         if not isinstance(data, dict):
             return DatosGeo()

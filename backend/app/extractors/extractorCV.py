@@ -5,6 +5,7 @@ import httpx
 from pydantic import ValidationError
 from pyproj import Transformer
 
+from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
@@ -99,11 +100,17 @@ class ExtractorCV:
         cliente: httpx.Client | None = None,
         scraper: GeoScraper | None = None,
         usar_scraper: bool = True,
+        headless: bool | None = None,
+        cancelacion: ControlCancelacion | None = None,
     ) -> None:
         self.wrapper_url: str = wrapper_url or settings.WRAPPER_CV_URL
         self.cliente = cliente
         self.scraper = scraper
         self.usar_scraper = usar_scraper
+        # `False` abre Chrome visible (demo); `None` usa SELENIUM_HEADLESS.
+        self.headless = headless
+        # Permite parar la carga desde otra petición (botón Cancelar).
+        self.cancelacion = cancelacion
 
     def extraer(self) -> ResultadoExtraccion:
         resultado = ResultadoExtraccion(fuente=Fuente.CV)
@@ -121,7 +128,12 @@ class ExtractorCV:
         scraper_propio: ScraperGeo | None = None
         scraper_activo: GeoScraper | None = self.scraper
         if scraper_activo is None and self.usar_scraper:
-            scraper_propio = ScraperGeo()
+            if self.headless is None:
+                scraper_propio = ScraperGeo(cancelacion=self.cancelacion)
+            else:
+                scraper_propio = ScraperGeo(
+                    usar_selenium=True, headless=self.headless, cancelacion=self.cancelacion
+                )
             scraper_activo = scraper_propio
 
         try:

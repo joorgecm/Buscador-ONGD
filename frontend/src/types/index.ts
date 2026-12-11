@@ -10,6 +10,8 @@ export interface SolicitudCarga {
   cv: boolean
   cat: boolean
   can: boolean
+  /** Abrir Chrome visible para ver el scraper Selenium en directo. */
+  ver_navegador?: boolean
 }
 
 export interface ErrorExtraccion {
@@ -55,6 +57,11 @@ export interface RespuestaCarga {
 
 export interface RespuestaBorrado {
   mensaje: string
-  cache_eliminada: boolean
   almacen: TotalesAlmacen
+}
+
+export interface RespuestaCancelacion {
+  cancelada: boolean
+  detenida: boolean
+  mensaje: string
 }

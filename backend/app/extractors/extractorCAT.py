@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import httpx
 from pydantic import ValidationError
 
+from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
 from app.extractors.catalogo_municipios import CatalogoMunicipios, clave_texto
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
@@ -64,6 +65,8 @@ class ExtractorCAT:
         cliente: httpx.Client | None = None,
         scraper: GeoScraper | None = None,
         usar_scraper: bool = True,
+        headless: bool | None = None,
+        cancelacion: ControlCancelacion | None = None,
         catalogo: CatalogoMunicipios | None = None,
         clasificador: ClasificadorAmbito | None = None,
     ) -> None:
@@ -71,6 +74,10 @@ class ExtractorCAT:
         self.cliente = cliente
         self.scraper = scraper
         self.usar_scraper = usar_scraper
+        # `False` abre Chrome visible (demo); `None` usa SELENIUM_HEADLESS.
+        self.headless = headless
+        # Permite parar la carga desde otra petición (botón Cancelar).
+        self.cancelacion = cancelacion
         self.catalogo = catalogo
         self.clasificador = clasificador
 
@@ -90,7 +97,12 @@ class ExtractorCAT:
         scraper_propio: ScraperGeo | None = None
         scraper_activo: GeoScraper | None = self.scraper
         if scraper_activo is None and self.usar_scraper:
-            scraper_propio = ScraperGeo()
+            if self.headless is None:
+                scraper_propio = ScraperGeo(cancelacion=self.cancelacion)
+            else:
+                scraper_propio = ScraperGeo(
+                    usar_selenium=True, headless=self.headless, cancelacion=self.cancelacion
+                )
             scraper_activo = scraper_propio
 
         try:

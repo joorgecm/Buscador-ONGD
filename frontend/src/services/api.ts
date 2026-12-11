@@ -1,6 +1,7 @@
 import type {
   HealthResponse,
   RespuestaBorrado,
+  RespuestaCancelacion,
   RespuestaCarga,
   SolicitudCarga,
 } from '../types'
@@ -58,4 +59,17 @@ export async function borrarAlmacen(): Promise<RespuestaBorrado> {
   })
   if (!response.ok) throw new Error(await leerError(response))
   return response.json() as Promise<RespuestaBorrado>
+}
+
+/**
+ * Para la carga en curso en el servidor (POST /carga/cancelar).
+ * Responde cuando el servidor ha soltado la carga, así que después se puede relanzar.
+ */
+export async function cancelarCarga(): Promise<RespuestaCancelacion> {
+  const response = await fetch('/carga/cancelar', {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) throw new Error(await leerError(response))
+  return response.json() as Promise<RespuestaCancelacion>
 }
