@@ -46,7 +46,7 @@ Buscador-ONGD/
 │       ├── scraper/            # Scraper Selenium + pyproj + respaldos
 │       ├── llm/                # Cliente Groq para clasificar ámbito en Catalunya
 │       ├── wrappers/           # Lectura de cada fichero de origen (CV, CAT, CAN)
-│       └── api/                # APIs de los wrappers y router de carga
+│       └── api/                # APIs de los wrappers y routers de carga y búsqueda
 └── frontend/                   # Aplicación React + TypeScript + Vite
     ├── package.json            # Dependencias (React 19, OpenLayers 10, Vite 8)
     ├── vite.config.ts          # Configuración de Vite y proxy hacia FastAPI (:8000)
@@ -125,6 +125,32 @@ cambia `CV_CSV_PATH`, `CAT_XML_PATH` y `CAN_JSON_PATH` en `backend/.env`.
    ```
    - API disponible en: `http://127.0.0.1:8000`
    - Documentación interactiva OpenAPI (Swagger): `http://127.0.0.1:8000/docs`
+
+#### API de búsqueda
+
+`GET /entidades` consulta el almacén integrado para el formulario. Todos sus filtros son
+opcionales y se combinan.
+
+| Parámetro | Cómo filtra |
+| --- | --- |
+| `localidad`, `provincia`, `direccion` | Coincidencia parcial sin distinguir mayúsculas. |
+| `codigo_postal` | Código exacto de cinco cifras, incluidos los ceros iniciales. |
+| `ambito` | Valor del catálogo de ámbitos, como `MAYORES` o `INCLUSION_SOCIAL`. |
+
+`GET /entidades/mapa` devuelve todas las entidades del almacén en una petición inicial.
+OpenLayers usa las coordenadas WGS84 (`EPSG:4326`) para los marcadores y gestiona su visibilidad
+al desplazar o ampliar el mapa. Las entidades con coordenadas nulas siguen en la respuesta y
+el mapa solo dibuja marcadores cuando están disponibles tanto la longitud como la latitud.
+
+```text
+GET /entidades?localidad=Sueca&ambito=MAYORES
+GET /entidades/mapa
+```
+
+Ambas rutas devuelven el identificador, nombre, ámbito, dirección, código postal, localidad,
+provincia, coordenadas y datos de contacto de cada entidad. Una búsqueda sin coincidencias o un
+almacén vacío devuelven `[]`. El formulario recibe `422` si un filtro es inválido. Ambas rutas
+devuelven `503` si el almacén no está disponible.
 
 ### 3. Front-end (React + Vite)
 
