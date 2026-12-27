@@ -80,7 +80,7 @@ Desde la raíz del proyecto, con el `.env` ya creado (punto 1 de abajo):
 # (carga y búsqueda comparten el puerto 8000)
 .\arrancar-apis.bat
 
-# Apaga las 5 APIs y para PostgreSQL (los datos se conservan)
+# Apaga las 5 APIs y borra la base de datos (el siguiente arranque empieza con el almacén vacío)
 .\apagar-apis.bat
 
 # Vacía el almacén (no se puede deshacer; requiere la API de carga encendida)
@@ -159,6 +159,16 @@ En otra terminal, entra en `frontend/` y arranca el servidor de desarrollo:
 
 ```powershell
 cd frontend
+npm install   # solo la primera vez
 npm run dev
 ```
 - Aplicación disponible en: `http://localhost:5173` *(con proxy configurado hacia `:8000`)*.
+
+La aplicación se abre en **Carga**. Con el almacén ya cargado, el botón **Ir a la búsqueda** (o el
+menú superior) lleva a **Búsqueda**, que tiene dos partes independientes:
+
+- **Formulario**: filtra por localidad, código postal, provincia y tipo, y muestra los resultados
+  en una tabla. No cambia los pines del mapa.
+- **Mapa**: pide todas las entidades al abrirse. Las que quedan muy juntas se agrupan en un círculo
+  con su número y se separan al acercar el zoom. Al pulsar un pin se abre un popup con sus datos.
+  El fondo es de OpenStreetMap, así que necesita conexión a internet.

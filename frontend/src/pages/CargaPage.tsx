@@ -89,7 +89,12 @@ function InformeFuente({ r }: { r: ResumenFuenteCarga }) {
   )
 }
 
-export default function CargaPage() {
+interface CargaPageProps {
+  /** Pasa a la pantalla de búsqueda; solo ocurre cuando el usuario pulsa el botón. */
+  onIrABusqueda: () => void
+}
+
+export default function CargaPage({ onIrABusqueda }: CargaPageProps) {
   const [seleccion, setSeleccion] = useState<SolicitudCarga>(SIN_SELECCION)
   const [verNavegador, setVerNavegador] = useState(false)
   const [cargando, setCargando] = useState(false)
@@ -292,6 +297,16 @@ export default function CargaPage() {
         {!cargando && !cancelando && !error && !aviso && !borrado && !resultado && (
           <p className="text-sm text-slate-500">Aún no se ha lanzado ninguna carga.</p>
         )}
+      </div>
+
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={onIrABusqueda}
+          className="px-4 py-2 text-sm rounded-lg bg-slate-900 text-white hover:bg-slate-700 cursor-pointer"
+        >
+          Ir a la búsqueda →
+        </button>
       </div>
     </div>
   )

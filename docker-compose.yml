@@ -13,7 +13,8 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-buscador_ongd}"]
+      # Por TCP solo responde el servidor definitivo, no el temporal que ejecuta schema.sql.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-buscador_ongd}"]
       interval: 5s
       timeout: 5s
       retries: 5
