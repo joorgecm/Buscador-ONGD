@@ -45,18 +45,24 @@ class LocalidadVista(BaseModel):
 class EntidadVista(BaseModel):
     """Representación de una entidad almacenada en PostgreSQL."""
 
-    cod_entidad: int
-    nombre: str
-    ambito: str
-    direccion: str | None
-    codigo_postal: str | None
-    longitud: float | None
-    latitud: float | None
-    contacto: str | None
-    url: str | None
-    localidad: str
-    codigo_provincia: str
-    provincia: str
+    cod_entidad: int = Field(description="Identificador de la entidad en el almacén.")
+    nombre: str = Field(description="Nombre de la entidad.")
+    ambito: str = Field(description="Ámbito de actuación, como `MAYORES` o `INCLUSION_SOCIAL`.")
+    direccion: str | None = Field(description="Dirección postal; nula si no se conoce.")
+    codigo_postal: str | None = Field(
+        description="Código postal de cinco cifras; nulo si no se conoce."
+    )
+    longitud: float | None = Field(
+        description="Longitud en grados WGS84 (EPSG:4326); nula si no hay coordenadas."
+    )
+    latitud: float | None = Field(
+        description="Latitud en grados WGS84 (EPSG:4326); nula si no hay coordenadas."
+    )
+    contacto: str | None = Field(description="Datos de contacto; nulo si no constan.")
+    url: str | None = Field(description="Página web; nula si no consta.")
+    localidad: str = Field(description="Nombre de la localidad.")
+    codigo_provincia: str = Field(description="Código de la provincia, de dos cifras.")
+    provincia: str = Field(description="Nombre de la provincia.")
 
 
 class EstadoAlmacen(BaseModel):

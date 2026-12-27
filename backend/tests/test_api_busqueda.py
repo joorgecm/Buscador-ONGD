@@ -1,10 +1,12 @@
 """Pruebas de las consultas del formulario y del mapa."""
 
+import unicodedata
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -14,6 +16,14 @@ from app.main import app
 from app.models import Ambito, Entidad, Localidad, Provincia
 
 
+def _unaccent(texto: str | None) -> str | None:
+    """Sustituye en SQLite a la extensión `unaccent` de PostgreSQL."""
+    if texto is None:
+        return None
+    descompuesto = unicodedata.normalize("NFD", texto)
+    return "".join(c for c in descompuesto if not unicodedata.combining(c))
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     engine = create_engine(
@@ -21,6 +31,11 @@ def client() -> Iterator[TestClient]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def _registrar_unaccent(conexion: Any, _registro: Any) -> None:
+        conexion.create_function("unaccent", 1, _unaccent)
+
     Base.metadata.create_all(engine)
 
     with Session(engine) as db:
@@ -43,7 +58,7 @@ def client() -> Iterator[TestClient]:
                     nombre="Asociación de Sueca",
                     localidad=sueca,
                     ambito=Ambito.DISCAPACIDAD,
-                    direccion="Calle Major 1",
+                    direccion="Calle Colón 1",
                     codigo_postal="46420",
                 ),
                 Entidad(
@@ -92,6 +107,10 @@ def test_listado_devuelve_los_datos_del_almacen(client: TestClient) -> None:
         ({"localidad": "sUE"}, {"Centro de Sueca", "Asociación de Sueca"}),
         ({"provincia": "licANTE"}, {"Centro de Alicante"}),
         ({"direccion": "cAlLe NoU"}, {"Centro de Sueca"}),
+        ({"direccion": "colon"}, {"Asociación de Sueca"}),
+        ({"direccion": "COLÓN"}, {"Asociación de Sueca"}),
+        ({"localidad": "Suéca"}, {"Centro de Sueca", "Asociación de Sueca"}),
+        ({"provincia": "valència"}, {"Centro de Sueca", "Asociación de Sueca"}),
         ({"codigo_postal": "03015"}, {"Centro de Alicante"}),
         ({"ambito": "MAYORES"}, {"Centro de Sueca", "Centro de Alicante"}),
         ({"localidad": "Sueca", "ambito": "DISCAPACIDAD"}, {"Asociación de Sueca"}),
