@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -73,10 +74,12 @@ def test_extractor_canarias_muestra_sin_scraper() -> None:
     res = extraer_canarias(cliente=cliente_can(MUESTRA_JSON), usar_scraper=False)
 
     assert res.fuente == Fuente.CAN
-    assert len(res.entidades) == 34
-    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
-        (35, "numero_registro", TipoError.DUPLICADO)
-    ]
+    assert len(res.entidades) == 31
+    assert {e.codigo_provincia for e in res.entidades} == {"35", "38"}
+    assert Counter((e.campo, e.tipo) for e in res.errores) == {
+        ("provincia", TipoError.SEMANTICO): 3,
+        ("numero_registro", TipoError.DUPLICADO): 1,
+    }
 
     primera = res.entidades[0]
     assert primera.nombre == "Asociacion Adepsi"
@@ -100,9 +103,11 @@ def test_extractor_canarias_muestra_sin_scraper() -> None:
 def test_extractor_canarias_archivo_completo_sin_scraper() -> None:
     res = extraer_canarias(cliente=cliente_can(COMPLETO_JSON), usar_scraper=False)
 
-    assert len(res.entidades) == 749
-    assert len(res.errores) == 61
-    assert all(e.tipo == TipoError.DUPLICADO for e in res.errores)
+    assert len(res.entidades) == 723
+    assert Counter((e.campo, e.tipo) for e in res.errores) == {
+        ("numero_registro", TipoError.DUPLICADO): 61,
+        ("provincia", TipoError.SEMANTICO): 26,
+    }
 
     for ent in res.entidades:
         assert len(ent.nombre) <= 300
@@ -116,7 +121,7 @@ def test_extractor_canarias_archivo_completo_sin_scraper() -> None:
         assert len(ent.nombre_provincia) <= 100
 
 
-def test_extractor_canarias_con_scraper_asigna_cp_y_coordenadas(tmp_path: Path) -> None:
+def test_extractor_canarias_con_scraper_rechaza_otras_provincias(tmp_path: Path) -> None:
     archivo = tmp_path / "canarias.json"
     datos = [
         _registro(numero_registro="1"),
@@ -134,6 +139,13 @@ def test_extractor_canarias_con_scraper_asigna_cp_y_coordenadas(tmp_path: Path) 
             direccion_municipio_id="06015",
             direccion_municipio_nombre="Badajoz",
         ),
+        _registro(
+            numero_registro="4",
+            direccion_provincia_id="38",
+            direccion_provincia_nombre="Santa Cruz de Tenerife",
+            direccion_municipio_id="38023",
+            direccion_municipio_nombre="San Cristóbal de La Laguna",
+        ),
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
@@ -142,25 +154,29 @@ def test_extractor_canarias_con_scraper_asigna_cp_y_coordenadas(tmp_path: Path) 
             "Las Palmas": DatosGeo(
                 codigo_postal="35011", latitud=28.12354321, longitud=-15.43629876
             ),
-            "Madrid": DatosGeo(codigo_postal="28001", latitud=40.416775, longitud=-3.70379),
-            "Badajoz": DatosGeo(codigo_postal="6001", latitud=38.8794, longitud=-6.9707),
+            "Santa Cruz de Tenerife": DatosGeo(
+                codigo_postal="38203", latitud=28.4879, longitud=-16.322
+            ),
         }
     )
 
     res = extraer_canarias(cliente=cliente_can(archivo), scraper=scraper)
 
-    assert len(res.entidades) == 3
-    assert len(res.errores) == 0
-    assert len(scraper.llamadas) == 3
+    assert len(res.entidades) == 2
+    assert [(e.fila, e.campo, e.tipo, e.motivo) for e in res.errores] == [
+        (2, "provincia", TipoError.SEMANTICO, "La provincia 'Madrid' no pertenece a Canarias"),
+        (3, "provincia", TipoError.SEMANTICO, "La provincia 'Badajoz' no pertenece a Canarias"),
+    ]
+    # Las rechazadas no llegan a geocodificarse.
+    assert len(scraper.llamadas) == 2
 
-    canaria, madrid, badajoz = res.entidades
+    canaria, tinerfena = res.entidades
     assert canaria.codigo_postal == "35011"
     assert canaria.latitud == 28.123543
     assert canaria.longitud == -15.436299
-    assert madrid.codigo_postal == "28001"
-    assert madrid.latitud == 40.416775
-    assert badajoz.codigo_postal == "06001"
-    assert sum(1 for r in res.reparaciones if r.campo == "codigo_postal") == 3
+    assert tinerfena.codigo_postal == "38203"
+    assert tinerfena.latitud == 28.4879
+    assert sum(1 for r in res.reparaciones if r.campo == "codigo_postal") == 2
 
 
 def test_extractor_canarias_scraper_rechaza_cp_y_coords_fuera_de_rango(tmp_path: Path) -> None:
@@ -369,18 +385,17 @@ def test_extractor_can_obtiene_los_datos_del_wrapper_con_scraper() -> None:
                 "Santa Cruz de Tenerife": DatosGeo(
                     codigo_postal="38203", latitud=28.4879, longitud=-16.3220
                 ),
-                "Madrid": DatosGeo(codigo_postal="28001", latitud=40.4168, longitud=-3.7038),
-                "Badajoz": DatosGeo(codigo_postal="06001", latitud=38.8794, longitud=-6.9707),
             }
         ),
     )
     res = extractor.extraer()
 
     assert res.fuente == Fuente.CAN
-    assert len(res.entidades) == 34
-    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
-        (35, "numero_registro", TipoError.DUPLICADO)
-    ]
+    assert len(res.entidades) == 31
+    assert Counter(e.tipo for e in res.errores) == {
+        TipoError.SEMANTICO: 3,
+        TipoError.DUPLICADO: 1,
+    }
     assert res.entidades[0].codigo_postal == "35019"
     assert res.entidades[0].latitud == 28.1043
 

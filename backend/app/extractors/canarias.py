@@ -41,8 +41,6 @@ PROVINCIAS_CAN: dict[str, str] = {
 
 LAT_MIN_CAN, LAT_MAX_CAN = 27.5, 29.6
 LON_MIN_CAN, LON_MAX_CAN = -18.3, -13.3
-LAT_MIN_ESP, LAT_MAX_ESP = 27.5, 43.9
-LON_MIN_ESP, LON_MAX_ESP = -18.3, 4.5
 
 _CP_RE = re.compile(r"^\d{5}$")
 _PREFIJO_VIA_RE = re.compile(
@@ -484,11 +482,9 @@ def _resolver_provincia_y_localidad(
     return cod_provincia, nombre_provincia, nombre_localidad, hubo_deduccion, inconsistente
 
 
-def _coordenadas_en_rango(latitud: float, longitud: float, codigo_provincia: str) -> bool:
-    """Comprueba que las coordenadas estén dentro de Canarias o de España según provincia."""
-    if codigo_provincia in PROVINCIAS_CAN:
-        return LAT_MIN_CAN <= latitud <= LAT_MAX_CAN and LON_MIN_CAN <= longitud <= LON_MAX_CAN
-    return LAT_MIN_ESP <= latitud <= LAT_MAX_ESP and LON_MIN_ESP <= longitud <= LON_MAX_ESP
+def _coordenadas_en_rango(latitud: float, longitud: float) -> bool:
+    """Comprueba que las coordenadas estén dentro de Canarias."""
+    return LAT_MIN_CAN <= latitud <= LAT_MAX_CAN and LON_MIN_CAN <= longitud <= LON_MAX_CAN
 
 
 def _geocodificar_entidad(
@@ -513,7 +509,7 @@ def _geocodificar_entidad(
     latitud: float | None = None
 
     if geo.latitud is not None and geo.longitud is not None:
-        if _coordenadas_en_rango(geo.latitud, geo.longitud, codigo_provincia):
+        if _coordenadas_en_rango(geo.latitud, geo.longitud):
             latitud = round(geo.latitud, 6)
             longitud = round(geo.longitud, 6)
         else:
@@ -627,6 +623,16 @@ def _procesar_registros(
                     f"Provincia/municipio inconsistentes o no válidos: "
                     f"prov='{prov_id}', mun='{mun_id}'"
                 ),
+            )
+            continue
+
+        # El registro canario incluye entidades con sede en otras comunidades: no se cargan.
+        if cod_prov and cod_prov not in PROVINCIAS_CAN:
+            resultado.error(
+                fila=num_fila,
+                campo="provincia",
+                tipo=TipoError.SEMANTICO,
+                motivo=f"La provincia '{nom_prov or cod_prov}' no pertenece a Canarias",
             )
             continue
 
