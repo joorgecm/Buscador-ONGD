@@ -76,10 +76,11 @@ docker compose up -d
 Desde la raíz del proyecto, con el `.env` ya creado (punto 1 de abajo):
 
 ```powershell
-# Libera los puertos 8000-8003, levanta PostgreSQL y arranca las 4 APIs, cada una en su ventana
+# Libera los puertos 8000-8003, levanta PostgreSQL y arranca las 5 APIs en 4 ventanas
+# (carga y búsqueda comparten el puerto 8000)
 .\arrancar-apis.bat
 
-# Apaga las 4 APIs y para PostgreSQL (los datos se conservan)
+# Apaga las 5 APIs y para PostgreSQL (los datos se conservan)
 .\apagar-apis.bat
 
 # Vacía el almacén (no se puede deshacer; requiere la API de carga encendida)
@@ -133,7 +134,7 @@ opcionales y se combinan.
 
 | Parámetro | Cómo filtra |
 | --- | --- |
-| `localidad`, `provincia`, `direccion` | Coincidencia parcial sin distinguir mayúsculas. |
+| `localidad`, `provincia`, `direccion` | Coincidencia parcial sin distinguir mayúsculas ni tildes. |
 | `codigo_postal` | Código exacto de cinco cifras, incluidos los ceros iniciales. |
 | `ambito` | Valor del catálogo de ámbitos, como `MAYORES` o `INCLUSION_SOCIAL`. |
 

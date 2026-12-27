@@ -1,9 +1,9 @@
 """Búsqueda de entidades en el almacén integrado."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Select, String, cast, select
+from sqlalchemy import ColumnElement, Select, String, cast, func, select
 from sqlalchemy.exc import OperationalError, TimeoutError
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,12 @@ from app.schemas.carga import EntidadVista
 router = APIRouter(tags=["Búsqueda"])
 
 _ERROR_BD = "Error de base de datos."
-_RESPUESTAS_BD = {503: {"description": "La base de datos no está disponible."}}
+_RESPUESTAS_BD = {
+    503: {
+        "description": "La base de datos no está disponible.",
+        "content": {"application/json": {"example": {"detail": _ERROR_BD}}},
+    }
+}
 
 _CONSULTA_ENTIDADES = (
     select(
@@ -35,6 +40,13 @@ _CONSULTA_ENTIDADES = (
     .join(Localidad.provincia)
     .order_by(Entidad.cod_entidad)
 )
+
+
+def _contiene(columna: Any, valor: str) -> ColumnElement[bool]:
+    """Coincidencia parcial sin distinguir mayúsculas ni tildes (extensión `unaccent`)."""
+    # Escapa los comodines de LIKE para buscarlos como texto normal.
+    patron = valor.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return func.unaccent(columna).ilike(func.unaccent(f"%{patron}%"), escape="\\")
 
 
 def _leer_entidades(db: Session, consulta: Select) -> list[EntidadVista]:
@@ -82,15 +94,15 @@ def buscar_entidades(
     consulta = _CONSULTA_ENTIDADES
 
     if localidad:
-        consulta = consulta.where(Localidad.nombre.icontains(localidad, autoescape=True))
+        consulta = consulta.where(_contiene(Localidad.nombre, localidad))
     if provincia:
-        consulta = consulta.where(Provincia.nombre.icontains(provincia, autoescape=True))
+        consulta = consulta.where(_contiene(Provincia.nombre, provincia))
     if codigo_postal is not None:
         consulta = consulta.where(Entidad.codigo_postal == codigo_postal)
     if ambito is not None:
         consulta = consulta.where(Entidad.ambito == ambito)
     if direccion:
-        consulta = consulta.where(Entidad.direccion.icontains(direccion, autoescape=True))
+        consulta = consulta.where(_contiene(Entidad.direccion, direccion))
 
     return _leer_entidades(db, consulta)
 
