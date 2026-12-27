@@ -1,5 +1,6 @@
 @echo off
-rem Apaga las 5 APIs del back-end (carga y busqueda comparten el puerto 8000) y para la BD (los datos cargados se conservan).
+rem Apaga las 5 APIs del back-end (carga y busqueda comparten el puerto 8000) y BORRA la BD.
+rem Los datos cargados se pierden: el siguiente arranque empieza con el almacen vacio.
 
 for %%P in (8000 8001 8002 8003) do (
     for /f "tokens=5" %%I in ('netstat -ano ^| findstr /R /C:":%%P .*LISTENING"') do (
@@ -8,6 +9,10 @@ for %%P in (8000 8001 8002 8003) do (
     )
 )
 
-docker compose -f "%~dp0docker-compose.yml" stop
-
-echo APIs apagadas y base de datos parada.
+rem -v elimina tambien el volumen con los datos; schema.sql crea las tablas de nuevo al arrancar.
+docker compose -f "%~dp0docker-compose.yml" down -v
+if errorlevel 1 (
+    echo AVISO: no se pudo borrar la base de datos. Comprueba que Docker esta encendido.
+) else (
+    echo APIs apagadas y base de datos borrada.
+)

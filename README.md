@@ -80,7 +80,7 @@ Desde la raíz del proyecto, con el `.env` ya creado (punto 1 de abajo):
 # (carga y búsqueda comparten el puerto 8000)
 .\arrancar-apis.bat
 
-# Apaga las 5 APIs y para PostgreSQL (los datos se conservan)
+# Apaga las 5 APIs y borra la base de datos (el siguiente arranque empieza con el almacén vacío)
 .\apagar-apis.bat
 
 # Vacía el almacén (no se puede deshacer; requiere la API de carga encendida)
