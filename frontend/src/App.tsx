@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react'
 import { checkBackendHealth } from './services/api'
-import { CargaPage } from './pages'
+import { BusquedaPage, CargaPage } from './pages'
 import type { HealthResponse } from './types'
 
+type Pantalla = 'carga' | 'busqueda'
+
+const PANTALLAS: { clave: Pantalla; etiqueta: string }[] = [
+  { clave: 'carga', etiqueta: 'Carga' },
+  { clave: 'busqueda', etiqueta: 'Búsqueda' },
+]
+
 function App() {
+  const [pantalla, setPantalla] = useState<Pantalla>('carga')
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
@@ -55,7 +63,7 @@ function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
+        <div className="max-w-6xl mx-auto flex flex-wrap gap-4 items-center justify-between">
           <div>
             <h1 className="text-xl font-bold text-slate-900">
               Buscador de ONGD (IEI)
@@ -64,6 +72,24 @@ function App() {
               Comunitat Valenciana · Catalunya · Canarias
             </p>
           </div>
+
+          <nav className="flex gap-1" aria-label="Pantallas">
+            {PANTALLAS.map(({ clave, etiqueta }) => (
+              <button
+                key={clave}
+                type="button"
+                onClick={() => setPantalla(clave)}
+                aria-current={pantalla === clave ? 'page' : undefined}
+                className={`px-4 py-2 text-sm font-medium rounded-lg cursor-pointer ${
+                  pantalla === clave
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {etiqueta}
+              </button>
+            ))}
+          </nav>
 
           <div className="flex items-center gap-3">
             <span
@@ -104,8 +130,13 @@ function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto p-6">
-        <CargaPage />
+      <main className="flex-1 max-w-6xl w-full mx-auto p-6">
+        {/* Solo se oculta: si se desmontara, se perdería el estado de una carga en curso. */}
+        <div hidden={pantalla !== 'carga'}>
+          <CargaPage onIrABusqueda={() => setPantalla('busqueda')} />
+        </div>
+        {/* Se monta cada vez que se abre, así el mapa pide los datos recién cargados. */}
+        {pantalla === 'busqueda' && <BusquedaPage />}
       </main>
     </div>
   )

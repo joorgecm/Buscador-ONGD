@@ -1,4 +1,6 @@
 import type {
+  Entidad,
+  FiltrosBusqueda,
   HealthResponse,
   RespuestaBorrado,
   RespuestaCancelacion,
@@ -72,4 +74,31 @@ export async function cancelarCarga(): Promise<RespuestaCancelacion> {
   })
   if (!response.ok) throw new Error(await leerError(response))
   return response.json() as Promise<RespuestaCancelacion>
+}
+
+/** Busca entidades con los filtros del formulario (GET /entidades). */
+export async function buscarEntidades(
+  filtros: FiltrosBusqueda,
+  signal?: AbortSignal,
+): Promise<Entidad[]> {
+  const parametros = new URLSearchParams()
+  for (const [clave, valor] of Object.entries(filtros)) {
+    if (valor.trim()) parametros.set(clave, valor.trim())
+  }
+  const response = await fetch(`/entidades?${parametros}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  if (!response.ok) throw new Error(await leerError(response))
+  return response.json() as Promise<Entidad[]>
+}
+
+/** Pide todas las entidades para dibujarlas en el mapa (GET /entidades/mapa). */
+export async function listarEntidadesMapa(signal?: AbortSignal): Promise<Entidad[]> {
+  const response = await fetch('/entidades/mapa', {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  if (!response.ok) throw new Error(await leerError(response))
+  return response.json() as Promise<Entidad[]>
 }

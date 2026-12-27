@@ -1,2 +1,1 @@
-// Componentes reutilizables (Mapa OpenLayers, Formularios, Tablas, etc.)
-export {}
+export { default as MapaEntidades } from './MapaEntidades'
