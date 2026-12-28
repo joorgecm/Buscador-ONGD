@@ -4,11 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.api.wrapper_can import app
 from app.core.config import BACKEND_DIR
 from app.wrappers.wrapperCAN import WrapperCAN
+from tests.helpers_wrapper import cliente_can
 
 MUESTRA_JSON = BACKEND_DIR / "data" / "canarias_sample.json"
 COMPLETO_JSON = BACKEND_DIR / "data" / "canarias.json"
@@ -94,7 +93,7 @@ def test_wrapper_can_archivo_inexistente_o_invalido(tmp_path: Path) -> None:
 
 
 def test_endpoint_wrappers_can() -> None:
-    client = TestClient(app)
+    client = cliente_can(MUESTRA_JSON)
 
     resp = client.get("/entidades")
     assert resp.status_code == 200

@@ -3,11 +3,10 @@
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.api.wrapper_cv import app
 from app.core.config import BACKEND_DIR
 from app.wrappers.wrapperCV import WrapperCV
+from tests.helpers_wrapper import cliente_cv
 
 MUESTRA_CSV = BACKEND_DIR / "data" / "muestra_entidades_CV_20.csv"
 COMPLETO_CSV = BACKEND_DIR / "data" / "entidades_CV.csv"
@@ -102,7 +101,7 @@ def test_wrapper_cv_archivo_inexistente(tmp_path: Path) -> None:
 
 
 def test_endpoint_wrappers_cv() -> None:
-    client = TestClient(app)
+    client = cliente_cv(MUESTRA_CSV)
 
     resp = client.get("/entidades")
     assert resp.status_code == 200

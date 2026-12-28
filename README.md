@@ -100,7 +100,7 @@ Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen"
 curl -X DELETE http://127.0.0.1:8000/almacen
 ```
 
-Por defecto se cargan muestras pequeñas de cada fuente. Para usar los ficheros completos,
+Por defecto se cargan los ficheros de la demo final (`backend/data/demo_entrega2/`). Para usar otros,
 cambia `CV_CSV_PATH`, `CAT_XML_PATH` y `CAN_JSON_PATH` en `backend/.env`.
 
 1. Entra en el directorio `backend/` y crea tu archivo `.env` a partir de la plantilla:
