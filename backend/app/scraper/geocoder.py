@@ -1,8 +1,16 @@
+"""Geocodificación: obtiene el código postal y las coordenadas de una dirección.
+
+Consulta tres servicios por orden y se queda con el primero que responde bien:
+
+1. La web de Nominatim (OpenStreetMap), rellenando su formulario con Selenium.
+2. La API de Nominatim, si Selenium está desactivado o no encuentra la dirección.
+3. La API de CartoCiudad (Instituto Geográfico Nacional).
+"""
+
 import os
 import re
 import subprocess
 import time
-import unicodedata
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Protocol, Self
@@ -18,6 +26,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
+from app.core.texto import mismo_municipio, quitar_tildes
 
 NOMINATIM_UI_SEARCH = "https://nominatim.openstreetmap.org/ui/search.html"
 NOMINATIM_UI_REVERSE = "https://nominatim.openstreetmap.org/ui/reverse.html"
@@ -27,21 +36,27 @@ CARTOCIUDAD_API_FIND = "https://www.cartociudad.es/geocoder/api/geocoder/find"
 CARTOCIUDAD_API_REVERSE = "https://www.cartociudad.es/geocoder/api/geocoder/reverseGeocode"
 
 USER_AGENT = "BuscadorONGD-IEI-UPV/1.0"
+# Palabras tan frecuentes en las direcciones que no sirven para distinguir una de otra.
 _PALABRAS_COMUNES = set(
     "de del dels la las los el els les al san sant santa "
     "calle carrer avenida avinguda plaza placa paseo passeig camino cami carretera via".split()
 )
+# Códigos postales españoles: de 01xxx a 52xxx.
 _CP_ESP_RE = re.compile(r"\b(?:0[1-9]|[1-4]\d|5[0-2])\d{3}\b")
 
 
 @dataclass(slots=True)
 class DatosGeo:
+    """Resultado de una búsqueda; lo que no se encuentra queda a `None`."""
+
     codigo_postal: str | None = None
     latitud: float | None = None
     longitud: float | None = None
 
 
 class GeoScraper(Protocol):
+    """Lo que los extractores necesitan de un geocodificador (los tests usan uno falso)."""
+
     def geocodificar(
         self,
         *,
@@ -54,9 +69,11 @@ class GeoScraper(Protocol):
 
 
 def limpiar_direccion_busqueda(direccion: str | None) -> str:
+    """Quita abreviaturas y detalles que confunden a los buscadores."""
     if not direccion:
         return ""
     texto = re.sub(r"\([^)]*\)", " ", direccion)
+    # Se aplican por orden: (texto que se busca, texto por el que se sustituye).
     reemplazos = (
         # Palabras pegadas en origen: "Avdadela Ràpitanº 49" -> "Avda de la Ràpita 49".
         (r"^(avda|avinguda|avenida|carrer|calle|passeig|paseo|plaça|plaza)dela\s", r"\1 de la "),
@@ -101,21 +118,9 @@ def variantes_direccion(direccion: str | None) -> list[str]:
     return variantes
 
 
-def _claves_toponimo(nombre: str) -> set[str]:
-    sin_tildes = "".join(
-        c
-        for c in unicodedata.normalize("NFD", nombre.casefold())
-        if unicodedata.category(c) != "Mn"
-    )
-    return {re.sub(r"[^a-z0-9]", "", parte) for parte in sin_tildes.split("/")} - {""}
-
-
 def _palabras(texto: str) -> set[str]:
     """Palabras que distinguen un nombre, sin tildes, artículos ni preposiciones."""
-    sin_tildes = "".join(
-        c for c in unicodedata.normalize("NFD", texto.casefold()) if unicodedata.category(c) != "Mn"
-    )
-    return set(re.findall(r"[a-z]{2,}", sin_tildes)) - _PALABRAS_COMUNES
+    return set(re.findall(r"[a-z]{2,}", quitar_tildes(texto.casefold()))) - _PALABRAS_COMUNES
 
 
 def _coincide_con_consulta(datos: dict[str, Any], consulta: str, municipio: str) -> bool:
@@ -132,11 +137,12 @@ def _coincide_con_consulta(datos: dict[str, Any], consulta: str, municipio: str)
 
 def _es_centro_municipio(nombre_resultado: str, municipio: str) -> bool:
     """Indica si el resultado es el propio municipio y no una dirección dentro de él."""
-    primera_parte = nombre_resultado.split(",")[0]
-    return bool(_claves_toponimo(primera_parte) & _claves_toponimo(municipio))
+    # Los resultados van de lo concreto a lo general: "5, Calle Mayor, Elche, España".
+    return mismo_municipio(nombre_resultado.split(",")[0], municipio)
 
 
 def extraer_cp_de_texto(texto: str | None) -> str | None:
+    """Último código postal que aparece en el texto (los primeros números son el portal)."""
     if not texto:
         return None
     coincidencias = _CP_ESP_RE.findall(texto)
@@ -144,7 +150,7 @@ def extraer_cp_de_texto(texto: str | None) -> str | None:
 
 
 def _limpiar_toponimo(nombre: str) -> str:
-    # Para topónimos bilingües como 'València/Valencia' o 'Pinós, el/Pinoso', tomar una forma limpia
+    """Deja una sola forma de un nombre bilingüe: 'València/Valencia' -> 'Valencia'."""
     parte = nombre.split("/")[-1].strip()
     if "," in parte:
         trozos = [p.strip() for p in parte.split(",") if p.strip()]
@@ -154,6 +160,13 @@ def _limpiar_toponimo(nombre: str) -> str:
 
 
 class ScraperGeo:
+    """Geocodificador real.
+
+    Hay dos tipos de búsqueda: la directa va de la dirección a las coordenadas y la inversa, de
+    las coordenadas al código postal. Los métodos de cada servicio no lanzan sus errores:
+    devuelven un resultado vacío para que se pruebe con el siguiente.
+    """
+
     def __init__(
         self,
         *,
@@ -191,6 +204,7 @@ class ScraperGeo:
         self.cerrar()
 
     def cerrar(self) -> None:
+        """Cierra Chrome si se llegó a abrir."""
         if self._driver is not None:
             try:
                 self._driver.quit()
@@ -225,22 +239,26 @@ class ScraperGeo:
             pass
 
     def _respetar_rate_limit(self) -> None:
+        """Deja pasar un segundo entre peticiones, como exige Nominatim."""
         restante = self.min_intervalo_seg - (time.monotonic() - self._ultima_peticion_ts)
         if restante > 0:
             self._esperar(restante)
         self._ultima_peticion_ts = time.monotonic()
 
     def _pausa_demo(self) -> None:
+        """Con el navegador visible, se detiene un momento para poder seguir lo que hace."""
         if not self.headless and self.pausa_visible_seg > 0:
             self._esperar(self.pausa_visible_seg)
 
     def _esperar(self, segundos: float) -> None:
+        """Espera, pero se interrumpe si se cancela la carga."""
         if self.cancelacion is not None:
             self.cancelacion.esperar(segundos)
         else:
             time.sleep(segundos)
 
     def _comprobar_cancelacion(self) -> None:
+        """Lanza `CargaCancelada` si se ha pedido parar la carga."""
         if self.cancelacion is not None:
             self.cancelacion.comprobar()
 
@@ -253,6 +271,11 @@ class ScraperGeo:
         latitud: float | None = None,
         longitud: float | None = None,
     ) -> DatosGeo:
+        """Completa los datos que falten de una entidad.
+
+        Si ya se conocen las coordenadas, busca el código postal por ellas; si no, busca la
+        dirección. Lanza `CargaCancelada` si se cancela la carga mientras tanto.
+        """
         self._comprobar_cancelacion()
         if latitud is not None and longitud is not None:
             resultado = self._resolver_inversa(latitud, longitud)
@@ -274,6 +297,10 @@ class ScraperGeo:
         return resultado
 
     def _obtener_driver(self) -> WebDriver | None:
+        """Abre Chrome la primera vez que hace falta y lo reutiliza después.
+
+        Devuelve `None` si Selenium está desactivado o Chrome no arranca: se usan las APIs.
+        """
         if not self.usar_selenium or not self._selenium_disponible:
             return None
         if self._driver is not None:
@@ -297,6 +324,7 @@ class ScraperGeo:
             return None
 
     def _resolver_inversa(self, latitud: float, longitud: float) -> DatosGeo:
+        """Busca el código postal de un punto, por orden, en los tres servicios."""
         if self.usar_selenium:
             via_selenium = self._inversa_selenium(latitud, longitud)
             if via_selenium.codigo_postal is not None:
@@ -351,6 +379,7 @@ class ScraperGeo:
         return DatosGeo()
 
     def _inversa_selenium(self, latitud: float, longitud: float) -> DatosGeo:
+        """Rellena el formulario de búsqueda por coordenadas de la web de Nominatim."""
         self._comprobar_cancelacion()
         driver = self._obtener_driver()
         if driver is None:
@@ -372,6 +401,7 @@ class ScraperGeo:
             self._pausa_demo()
             boton.click()
 
+            # La página carga la respuesta después: espera a que haya resultados o el aviso.
             wait.until(
                 ec.presence_of_element_located((By.CSS_SELECTOR, "#searchresults .result, #intro"))
             )
@@ -387,6 +417,7 @@ class ScraperGeo:
             return DatosGeo(latitud=latitud, longitud=longitud)
 
     def _directa_selenium(self, consulta: str, municipio: str) -> DatosGeo:
+        """Rellena el formulario de búsqueda por dirección de la web de Nominatim."""
         self._comprobar_cancelacion()
         driver = self._obtener_driver()
         if driver is None:
@@ -405,6 +436,7 @@ class ScraperGeo:
             self._pausa_demo()
             boton.click()
 
+            # La página carga la respuesta después: espera a que haya resultados o el aviso.
             wait.until(
                 ec.presence_of_element_located(
                     (By.CSS_SELECTOR, "#searchresults .result, .noresults")
@@ -432,6 +464,7 @@ class ScraperGeo:
 
     @staticmethod
     def _parsear_coords_ui(texto: str) -> tuple[float | None, float | None]:
+        """Separa las coordenadas que muestra la página: '39.4699,-0.3763'."""
         partes = [p.strip() for p in texto.split(",")]
         if len(partes) != 2:
             return None, None
@@ -441,6 +474,7 @@ class ScraperGeo:
             return None, None
 
     def _inversa_nominatim_http(self, latitud: float, longitud: float) -> DatosGeo:
+        """Código postal de un punto según la API de Nominatim."""
         self._comprobar_cancelacion()
         try:
             self._respetar_rate_limit()
@@ -465,6 +499,7 @@ class ScraperGeo:
             return DatosGeo(latitud=latitud, longitud=longitud)
 
     def _directa_nominatim_http(self, consulta: str, municipio: str) -> DatosGeo:
+        """Busca una dirección en la API de Nominatim."""
         self._comprobar_cancelacion()
         try:
             self._respetar_rate_limit()
@@ -497,6 +532,7 @@ class ScraperGeo:
             return DatosGeo()
 
     def _inversa_cartociudad_http(self, latitud: float, longitud: float) -> DatosGeo:
+        """Código postal de un punto según la API de CartoCiudad."""
         self._comprobar_cancelacion()
         data = self._peticion_cartociudad(
             CARTOCIUDAD_API_REVERSE, {"lat": f"{latitud:.6f}", "lon": f"{longitud:.6f}"}
@@ -507,6 +543,7 @@ class ScraperGeo:
         return DatosGeo(codigo_postal=cp, latitud=latitud, longitud=longitud)
 
     def _directa_cartociudad_http(self, consulta: str, municipio: str) -> DatosGeo:
+        """Busca una dirección en CartoCiudad y comprueba que responde con la pedida."""
         self._comprobar_cancelacion()
         # Sin el país: CartoCiudad lo toma por una calle ("Plaça Espanya").
         consulta = consulta.removesuffix(", España")
@@ -521,6 +558,11 @@ class ScraperGeo:
         return DatosGeo(codigo_postal=cp, latitud=lat, longitud=lon)
 
     def _peticion_cartociudad(self, url: str, params: dict[str, str]) -> Any:
+        """Respuesta JSON de CartoCiudad, o `None` si falla.
+
+        Si no se puede conectar, por ejemplo porque el equipo no reconoce el certificado, repite
+        la petición sin comprobarlo: solo se envía una dirección, ningún dato privado.
+        """
         headers = {"User-Agent": USER_AGENT}
         try:
             resp = httpx.get(url, params=params, headers=headers, timeout=self.timeout)

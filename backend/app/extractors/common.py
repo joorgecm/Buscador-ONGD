@@ -1,3 +1,5 @@
+"""Tipos comunes a los tres extractores: la entidad del modelo global y el informe de carga."""
+
 import enum
 
 from pydantic import BaseModel, Field
@@ -20,6 +22,8 @@ class TipoError(enum.Enum):
 
 
 class EntidadExtraida(BaseModel):
+    """Entidad ya limpia y convertida al modelo global, lista para guardarse en el almacén."""
+
     nombre: str
     ambito: Ambito
     direccion: str | None = None
@@ -58,12 +62,15 @@ class Reparacion(BaseModel):
 
 
 class ResultadoExtraccion(BaseModel):
+    """Lo que devuelve un extractor: las entidades y el informe de errores y reparaciones."""
+
     fuente: Fuente
     entidades: list[EntidadExtraida] = Field(default_factory=list)
     errores: list[ErrorExtraccion] = Field(default_factory=list)
     reparaciones: list[Reparacion] = Field(default_factory=list)
 
     def error(self, fila: int | None, campo: str, tipo: TipoError, motivo: str) -> None:
+        """Anota un problema en el informe."""
         self.errores.append(
             ErrorExtraccion(fuente=self.fuente, fila=fila, campo=campo, tipo=tipo, motivo=motivo)
         )
@@ -76,6 +83,7 @@ class ResultadoExtraccion(BaseModel):
         valor_despues: str | None,
         regla: str,
     ) -> None:
+        """Anota en el informe un dato corregido y la regla aplicada."""
         self.reparaciones.append(
             Reparacion(
                 fuente=self.fuente,
