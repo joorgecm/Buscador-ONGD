@@ -43,6 +43,8 @@ LAT_MIN_CAN, LAT_MAX_CAN = 27.5, 29.6
 LON_MIN_CAN, LON_MAX_CAN = -18.3, -13.3
 
 _CP_RE = re.compile(r"^\d{5}$")
+_PREFIJO_ESP_RE = re.compile(r"^(?:\(34\)|\+34)+")
+_TELEFONO_RE = re.compile(r"^[6789]\d{8}$")
 _PREFIJO_VIA_RE = re.compile(
     r"^(?:c/|(?:"
     r"calle|cl\.?|avda\.?|avenida|ctra\.?|carretera|carre\.?|paseo|plaza|pza\.?|"
@@ -310,36 +312,38 @@ def _construir_direccion_busqueda(
 def _limpiar_contacto(
     telefono_1: str,
     telefono_2: str,
-) -> tuple[str | None, bool]:
-    """Limpia prefijos internacionales y combina teléfonos disponibles.
+) -> tuple[str | None, bool, list[str]]:
+    """Limpia prefijos internacionales y combina los teléfonos válidos.
 
     Reglas de transformación:
     - Omitir teléfonos con valor '_U' o vacíos.
-    - Eliminar prefijo '(34)' o '+34' de cada número y evitar duplicados.
+    - Eliminar separadores y prefijo '(34)' o '+34' de cada número y evitar duplicados.
+    - Descartar los que no tengan 9 cifras o no empiecen por 6, 7, 8 o 9.
     - Formatear con prefijo 'Tel: ' y unir múltiples con ' / '
       (ej. 'Tel: 922437523 / 655221013').
 
     Retorna:
-        Una tupla `(contacto_limpio, hubo_limpieza)` donde `hubo_limpieza` indica
-        si se eliminó algún prefijo '(34)' o '+34' para registrar una `Reparacion`.
+        Una tupla `(contacto_limpio, hubo_limpieza, descartados)`: `hubo_limpieza` indica
+        si se limpió algún teléfono válido y `descartados` son los valores de origen no válidos.
     """
     telefonos_limpios: list[str] = []
+    descartados: list[str] = []
     hubo_limpieza = False
 
     for tel in (telefono_1, telefono_2):
         if _es_centinela(tel):
             continue
-        tel_limpio = tel.strip()
-        if "(34)" in tel_limpio or tel_limpio.startswith("+34"):
-            tel_limpio = tel_limpio.replace("(34)", "").removeprefix("+34").strip()
+        tel_limpio = _PREFIJO_ESP_RE.sub("", re.sub(r"[\s.\-]", "", tel))
+        if not _TELEFONO_RE.fullmatch(tel_limpio):
+            descartados.append(tel)
+            continue
+        if tel_limpio != tel.strip():
             hubo_limpieza = True
-        if tel_limpio and tel_limpio not in telefonos_limpios:
+        if tel_limpio not in telefonos_limpios:
             telefonos_limpios.append(tel_limpio)
 
-    if not telefonos_limpios:
-        return None, False
-
-    return f"Tel: {' / '.join(telefonos_limpios)}", hubo_limpieza
+    contacto = f"Tel: {' / '.join(telefonos_limpios)}" if telefonos_limpios else None
+    return contacto, hubo_limpieza, descartados
 
 
 def _normalizar_url(pagina_web: str) -> tuple[str | None, bool]:
@@ -553,7 +557,8 @@ def _procesar_registros(
     resultado: ResultadoExtraccion,
 ) -> None:
     """Itera sobre las filas del JSON de Canarias y rellena `resultado`."""
-    entidades_vistas: set[str] = set()
+    registros_vistos: set[str] = set()
+    nifs_vistos: set[str] = set()
 
     for num_fila, fila in enumerate(datos, start=1):
         if not isinstance(fila, dict):
@@ -565,19 +570,25 @@ def _procesar_registros(
             )
             continue
 
-        # a) Identificador y control de duplicados
-        id_raw = _texto(fila, "numero_registro") or _texto(fila, "nif")
-        id_registro = "" if _es_centinela(id_raw) else id_raw
-        if id_registro:
-            if id_registro in entidades_vistas:
-                resultado.error(
-                    fila=num_fila,
-                    campo="numero_registro",
-                    tipo=TipoError.DUPLICADO,
-                    motivo=f"Entidad duplicada con identificador '{id_registro}'",
-                )
+        # a) Control de duplicados: basta con que se repita el número de registro o el NIF,
+        #    porque una misma entidad puede estar inscrita con dos números distintos.
+        duplicado: tuple[str, str] | None = None
+        for campo, vistos in (("numero_registro", registros_vistos), ("nif", nifs_vistos)):
+            identificador = _texto(fila, campo)
+            if _es_centinela(identificador):
                 continue
-            entidades_vistas.add(id_registro)
+            if identificador in vistos and duplicado is None:
+                duplicado = (campo, identificador)
+            vistos.add(identificador)
+        if duplicado is not None:
+            campo, identificador = duplicado
+            resultado.error(
+                fila=num_fila,
+                campo=campo,
+                tipo=TipoError.DUPLICADO,
+                motivo=f"Entidad duplicada con identificador '{identificador}'",
+            )
+            continue
 
         # b) Denominación obligatoria
         denominacion = _texto(fila, "denominacion")
@@ -686,7 +697,15 @@ def _procesar_registros(
         # f) Contacto (teléfonos)
         tel_1 = _texto(fila, "telefono_1")
         tel_2 = _texto(fila, "telefono_2")
-        contacto, hubo_limpieza_tel = _limpiar_contacto(tel_1, tel_2)
+        contacto, hubo_limpieza_tel, descartados = _limpiar_contacto(tel_1, tel_2)
+        for telefono in descartados:
+            resultado.reparacion(
+                fila=num_fila,
+                campo="contacto",
+                valor_antes=telefono,
+                valor_despues=None,
+                regla="Descartado teléfono con formato no válido",
+            )
         if hubo_limpieza_tel:
             valor_antes_tel = f"{tel_1} / {tel_2}" if not _es_centinela(tel_2) else tel_1
             resultado.reparacion(

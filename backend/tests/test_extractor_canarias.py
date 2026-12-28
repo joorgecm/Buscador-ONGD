@@ -38,7 +38,8 @@ class ScraperMock:
 
 def _registro(**overrides: str) -> dict[str, str]:
     base = {
-        "nif": "G35000001",
+        # NIF distinto por registro, para que las filas de un test no sean duplicadas.
+        "nif": f"NIF-{overrides.get('numero_registro', '')}",
         "denominacion": "Entidad Prueba Canarias",
         "numero_registro": "ERE2025CA00001",
         "direccion_tipo_via": "Calle",
@@ -103,9 +104,10 @@ def test_extractor_canarias_muestra_sin_scraper() -> None:
 def test_extractor_canarias_archivo_completo_sin_scraper() -> None:
     res = extraer_canarias(cliente=cliente_can(COMPLETO_JSON), usar_scraper=False)
 
-    assert len(res.entidades) == 723
+    assert len(res.entidades) == 719
     assert Counter((e.campo, e.tipo) for e in res.errores) == {
         ("numero_registro", TipoError.DUPLICADO): 61,
+        ("nif", TipoError.DUPLICADO): 4,
         ("provincia", TipoError.SEMANTICO): 26,
     }
 
@@ -254,6 +256,39 @@ def test_extractor_canarias_reparaciones_deducciones_y_truncado(tmp_path: Path) 
     assert ent2.nombre_localidad == "La Oliva"
     assert ent2.url is None
     assert ent2.contacto is None
+
+
+def test_extractor_canarias_detecta_duplicado_por_nif(tmp_path: Path) -> None:
+    archivo = tmp_path / "nif.json"
+    datos = [
+        _registro(numero_registro="1", nif="G38400867"),
+        _registro(numero_registro="2", nif="G38400867"),
+        _registro(numero_registro="3", nif="_U"),
+        _registro(numero_registro="4", nif="_U"),
+    ]
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+
+    res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
+
+    # Sin NIF informado no se consideran duplicadas entre sí.
+    assert len(res.entidades) == 3
+    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [(2, "nif", TipoError.DUPLICADO)]
+
+
+def test_extractor_canarias_descarta_telefonos_no_validos(tmp_path: Path) -> None:
+    archivo = tmp_path / "telefonos.json"
+    datos = [
+        _registro(numero_registro="1", telefono_1="(34)928802313", telefono_2="(34)63979131"),
+        _registro(numero_registro="2", telefono_1="(34)+34650393946"),
+        _registro(numero_registro="3", telefono_1="(34)6260101199"),
+    ]
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+
+    res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
+
+    assert [e.contacto for e in res.entidades] == ["Tel: 928802313", "Tel: 650393946", None]
+    descartados = [(r.fila, r.valor_antes) for r in res.reparaciones if "Descartado" in r.regla]
+    assert descartados == [(1, "(34)63979131"), (3, "(34)6260101199")]
 
 
 def test_extractor_canarias_archivo_inexistente_o_invalido(tmp_path: Path) -> None:
