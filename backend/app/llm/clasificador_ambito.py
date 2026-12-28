@@ -1,3 +1,8 @@
+"""Clasificación de las entidades de Catalunya en un ámbito con un modelo de lenguaje (Groq).
+
+El XML no indica a qué se dedica cada entidad, así que se deduce de su nombre y su naturaleza.
+"""
+
 import json
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -27,12 +32,16 @@ DESCRIPCION_AMBITOS: dict[Ambito, str] = {
 
 @dataclass(slots=True)
 class ResultadoAmbito:
+    """Ámbito elegido; `por_defecto` indica que el modelo no dio una respuesta válida."""
+
     ambito: Ambito
     por_defecto: bool
     motivo: str | None = None
 
 
 class ClienteChat(Protocol):
+    """Lo que se necesita de un modelo de lenguaje (los tests usan uno falso)."""
+
     def completar(self, sistema: str, usuario: str) -> str: ...
 
 
@@ -58,6 +67,7 @@ class ClienteGroq:
 
 
 def _construir_sistema() -> str:
+    """Instrucciones para el modelo, con la lista de ámbitos y el formato de la respuesta."""
     lineas = "\n".join(f"- {a.value}: {d}" for a, d in DESCRIPCION_AMBITOS.items())
     return (
         "Eres un clasificador de entidades del Tercer Sector de Catalunya. "
@@ -85,6 +95,11 @@ class ClasificadorAmbito:
         return self._cliente
 
     def clasificar(self, entidades: list[tuple[str, str | None]]) -> list[ResultadoAmbito]:
+        """Devuelve un ámbito por cada `(nombre, naturaleza)`, en el mismo orden.
+
+        Pregunta por lotes para hacer menos peticiones. Lo que el modelo no responda bien se
+        repite una vez y, si vuelve a fallar, recibe `AMBITO_POR_DEFECTO`.
+        """
         resultados: list[ResultadoAmbito | None] = [None] * len(entidades)
         for inicio in range(0, len(entidades), self._tamano_lote):
             indices = list(range(inicio, min(inicio + self._tamano_lote, len(entidades))))
@@ -110,6 +125,7 @@ class ClasificadorAmbito:
         entidades: list[tuple[str, str | None]],
         indices: list[int],
     ) -> tuple[dict[int, Ambito], str]:
+        """Pregunta por un lote. Devuelve las respuestas válidas y el motivo de las que falten."""
         peticion = [
             {"id": i, "nombre": entidades[i][0], "naturaleza": entidades[i][1] or ""}
             for i in indices
