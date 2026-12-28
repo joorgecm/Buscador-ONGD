@@ -1,3 +1,10 @@
+"""Extractor de Catalunya (origen: XML).
+
+Es la fuente con peor texto: el XML ha perdido espacios y puntos ("AssociacióperlaPau"), que
+repone `ReparadorTexto`. Tampoco trae ámbito, que elige un modelo de lenguaje, ni coordenadas,
+que se buscan con el scraper.
+"""
+
 import re
 from dataclasses import dataclass
 
@@ -6,7 +13,8 @@ from pydantic import ValidationError
 
 from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
-from app.extractors.catalogo_municipios import CatalogoMunicipios, clave_texto
+from app.core.texto import clave_texto
+from app.extractors.catalogo_municipios import CatalogoMunicipios
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
@@ -14,7 +22,7 @@ from app.extractors.common import (
     ResultadoExtraccion,
     TipoError,
 )
-from app.extractors.extractorCV import ExtractorCV
+from app.extractors.contacto import componer_contacto, limpiar_telefono
 from app.extractors.reparacion_texto import ReparadorTexto
 from app.llm.clasificador_ambito import ClasificadorAmbito
 from app.models.ambito import Ambito
@@ -28,6 +36,7 @@ PROVINCIAS_CAT: dict[str, str] = {
     "43": "Tarragona",
 }
 
+# Rectángulo que contiene a la comunidad, para descartar coordenadas erróneas.
 LAT_MIN_CAT, LAT_MAX_CAT = 40.4, 42.95
 LON_MIN_CAT, LON_MAX_CAT = 0.1, 3.4
 
@@ -38,6 +47,8 @@ _SEPARADOR_TELEFONOS_RE = re.compile(r"[\n;,/]+")
 
 @dataclass(slots=True)
 class _Candidata:
+    """Entidad con los datos del XML ya limpios, a falta del ámbito y las coordenadas."""
+
     fila: int
     nombre: str
     naturaleza: str | None
@@ -59,6 +70,8 @@ def leer_wrapper_cat(url_base: str, cliente: httpx.Client | None = None) -> list
 
 
 class ExtractorCAT:
+    """Convierte los registros de Catalunya en entidades del modelo global."""
+
     def __init__(
         self,
         wrapper_url: str | None = None,
@@ -83,6 +96,10 @@ class ExtractorCAT:
         self.clasificador = clasificador
 
     def extraer(self) -> ResultadoExtraccion:
+        """Obtiene los registros del wrapper y los convierte en entidades del modelo global.
+
+        No falla si el wrapper no responde: lo anota como error y devuelve el informe vacío.
+        """
         resultado = ResultadoExtraccion(fuente=Fuente.CAT)
         try:
             registros = leer_wrapper_cat(self.wrapper_url, self.cliente)
@@ -95,6 +112,7 @@ class ExtractorCAT:
             )
             return resultado
 
+        # Un scraper recibido desde fuera lo cierra quien lo creó; el propio, al terminar.
         scraper_propio: ScraperGeo | None = None
         scraper_activo: GeoScraper | None = self.scraper
         if scraper_activo is None and self.usar_scraper:
@@ -118,7 +136,9 @@ class ExtractorCAT:
         scraper_activo: GeoScraper | None,
         resultado: ResultadoExtraccion,
     ) -> ResultadoExtraccion:
+        """Trabaja en dos pasadas para pedir los ámbitos al modelo por lotes y no uno a uno."""
         catalogo = self.catalogo or CatalogoMunicipios()
+        # El reparador aprende las palabras de los propios nombres y direcciones de la fuente.
         reparador = ReparadorTexto(
             [t for r in registros for t in (r.nom_de_l_entitat, r.adre_a) if t], catalogo
         )
@@ -138,6 +158,7 @@ class ExtractorCAT:
         reparador: ReparadorTexto,
         resultado: ResultadoExtraccion,
     ) -> list[_Candidata]:
+        """Primera pasada: limpia los datos y descarta los duplicados y los no válidos."""
         registros_vistos: set[str] = set()
         cifs_vistos: set[str] = set()
         claves_vistas: set[tuple[str, str, str]] = set()
@@ -146,6 +167,7 @@ class ExtractorCAT:
         for reg in registros:
             fila = reg.fila
 
+            # a) Número de registro o CIF repetidos
             numero = reg.n_mero_registre.strip() if reg.n_mero_registre else None
             if numero:
                 if numero in registros_vistos:
@@ -170,6 +192,7 @@ class ExtractorCAT:
                     continue
                 cifs_vistos.add(cif)
 
+            # b) Datos obligatorios: nombre y municipio
             nombre = self._reparar_campo(
                 fila,
                 "nom_de_l_entitat",
@@ -188,6 +211,7 @@ class ExtractorCAT:
                 continue
             nombre_localidad, codigo_provincia, codigo_postal = localidad
 
+            # c) Dirección
             direccion = self._reparar_campo(
                 fila,
                 "adre_a",
@@ -196,6 +220,7 @@ class ExtractorCAT:
                 resultado,
             )
 
+            # d) Entidad repetida con otro número de registro
             clave_unica = (
                 clave_texto(nombre),
                 clave_texto(nombre_localidad),
@@ -211,6 +236,7 @@ class ExtractorCAT:
                 continue
             claves_vistas.add(clave_unica)
 
+            # e) Contacto y web
             contacto = self._resolver_contacto(reg, reparador, resultado)
             url = self._resolver_url(reg, reparador, resultado)
 
@@ -238,6 +264,7 @@ class ExtractorCAT:
         reparado: str | None,
         resultado: ResultadoExtraccion,
     ) -> str | None:
+        """Devuelve el texto reparado y, si ha cambiado, lo anota en el informe."""
         if original is None:
             return None
         if reparado is not None and reparado != original:
@@ -256,6 +283,12 @@ class ExtractorCAT:
         catalogo: CatalogoMunicipios,
         resultado: ResultadoExtraccion,
     ) -> tuple[str, str, str | None] | None:
+        """Devuelve `(municipio, código de provincia, código postal)`.
+
+        El catálogo da el nombre oficial y la provincia. Si el municipio no está, la provincia
+        se deduce del código postal. Un código postal no válido se anota como error y se deja
+        vacío, para buscarlo después con el scraper.
+        """
         fila = reg.fila
         municipio_raw = reg.municipi.strip() if reg.municipi else ""
         if not municipio_raw:
@@ -342,6 +375,7 @@ class ExtractorCAT:
 
     @staticmethod
     def _provincia_de_cp(cp: str) -> str | None:
+        """Provincia del código postal, o `None` si no es de Catalunya."""
         if _CP_RE.fullmatch(cp) and cp[:2] in PROVINCIAS_CAT:
             return cp[:2]
         return None
@@ -349,6 +383,7 @@ class ExtractorCAT:
     def _clasificar(
         self, candidatas: list[_Candidata], resultado: ResultadoExtraccion
     ) -> list[Ambito]:
+        """Pide al modelo de lenguaje el ámbito de cada entidad según su nombre y naturaleza."""
         if not candidatas:
             return []
         clasificador = self.clasificador or ClasificadorAmbito()
@@ -371,6 +406,10 @@ class ExtractorCAT:
         scraper_activo: GeoScraper | None,
         resultado: ResultadoExtraccion,
     ) -> None:
+        """Segunda pasada: busca las coordenadas y el código postal que falte, y añade la entidad.
+
+        El código postal del XML, si es válido, tiene preferencia sobre el del scraper.
+        """
         fila = candidata.fila
         nombre_provincia = PROVINCIAS_CAT[candidata.codigo_provincia]
         longitud: float | None = None
@@ -451,22 +490,18 @@ class ExtractorCAT:
         reparador: ReparadorTexto,
         resultado: ResultadoExtraccion,
     ) -> str | None:
+        """Une los teléfonos fijos y móviles, sin repetirlos, y el correo."""
         telefonos: list[str] = []
         for bruto in (reg.tel_fon, reg.tel_fon_m_bil):
             for trozo in _SEPARADOR_TELEFONOS_RE.split(bruto or ""):
-                limpio = ExtractorCV._limpiar_telefono(reg.fila, trozo, resultado)
+                limpio = limpiar_telefono(reg.fila, trozo, resultado)
                 if limpio:
                     telefonos.extend(limpio.split(" / "))
         telefonos = list(dict.fromkeys(telefonos))
 
         email = self._resolver_email(reg, reparador, resultado)
 
-        partes: list[str] = []
-        if telefonos:
-            partes.append(f"Tel: {' / '.join(telefonos)}")
-        if email:
-            partes.append(f"Email: {email}")
-        return " | ".join(partes) if partes else None
+        return componer_contacto(" / ".join(telefonos), email)
 
     @staticmethod
     def _resolver_email(
@@ -474,6 +509,7 @@ class ExtractorCAT:
         reparador: ReparadorTexto,
         resultado: ResultadoExtraccion,
     ) -> str | None:
+        """Repone los puntos del correo: 'info@entitatorg' -> 'info@entitat.org'."""
         bruto = reg.correu_electr_nic
         if not bruto:
             return None
@@ -502,6 +538,7 @@ class ExtractorCAT:
         reparador: ReparadorTexto,
         resultado: ResultadoExtraccion,
     ) -> str | None:
+        """Repone los puntos de la web: 'http://wwwentitatorg' -> 'http://www.entitat.org'."""
         bruto = reg.web
         if not bruto:
             return None

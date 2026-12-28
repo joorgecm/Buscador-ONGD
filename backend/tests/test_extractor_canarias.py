@@ -319,7 +319,7 @@ def test_extractor_canarias_instancia_y_cierra_scraper_por_defecto(tmp_path: Pat
             self.cerrado = True
 
     instancia = ScraperAutoMock()
-    with patch("app.extractors.canarias.ScraperGeo", return_value=instancia):
+    with patch("app.extractors.extractorCAN.ScraperGeo", return_value=instancia):
         res = extraer_canarias(cliente=cliente_can(archivo))
 
     assert instancia.cerrado is True

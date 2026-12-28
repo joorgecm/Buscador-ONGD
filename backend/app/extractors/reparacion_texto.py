@@ -1,10 +1,18 @@
+"""Reposición de los espacios y puntos que faltan en los textos del XML de Catalunya.
+
+El origen los ha perdido: "AssociacióperlaPau" o "info@entitatorg". Para separar las palabras se
+cuenta cuáles aparecen sueltas en la propia fuente y se elige la división con palabras más
+frecuentes: "Associació per la Pau".
+"""
+
 import math
 import re
 from collections import Counter
 from collections.abc import Iterable
 
-from app.extractors.catalogo_municipios import CatalogoMunicipios, clave_texto
+from app.extractors.catalogo_municipios import CatalogoMunicipios
 
+# Artículos, preposiciones y conjunciones que suelen aparecer pegados a otras palabras.
 PARTICULAS: tuple[str, ...] = (
     "a",
     "al",
@@ -46,6 +54,7 @@ PARTICULAS: tuple[str, ...] = (
     "y",
 )
 
+# Palabras habituales en nombres y direcciones, por si la fuente no las trae sueltas.
 VOCABULARIO_BASE: tuple[str, ...] = (
     "associació",
     "asociación",
@@ -84,6 +93,7 @@ VOCABULARIO_BASE: tuple[str, ...] = (
     "santa",
 )
 
+# Partículas que se separan del final de una palabra larga.
 SUFIJOS_PEGADOS: tuple[str, ...] = (
     "dels",
     "del",
@@ -98,8 +108,10 @@ SUFIJOS_PEGADOS: tuple[str, ...] = (
     "sense",
 )
 
+# Terminaciones de dominio que se reconocen aunque hayan perdido el punto.
 SUFIJOS_DOMINIO: tuple[str, ...] = ("info", "coop", "com", "org", "cat", "net", "edu", "eu", "es")
 
+# Trozos del texto: siglas, palabras (cada mayúscula empieza otra), números o signos.
 _PIEZA_RE = re.compile(
     r"[A-ZÀ-Ý]{2,}(?![a-zà-ÿ])|[A-ZÀ-Ý]?[a-zà-ÿ·ºª]+['’]?|[A-ZÀ-Ý]|\d+|[^\sA-Za-zÀ-ÿ\d]"
 )
@@ -109,6 +121,7 @@ _ESQUEMA_RE = re.compile(r"^(?:[A-Za-z]{3,5}://)+")
 _ULTIMO_ESQUEMA_RE = re.compile(r"([A-Za-z]{3,5})://(?!.*://)")
 _SEPARADOR_CORREOS_RE = re.compile(r"[\s,;]+")
 _CORREO_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s.]{2,}$")
+# En origen, algunos puntos se convirtieron en "Carrer": "AssoCarrer" era "Asso.".
 _PUNTO_NOMBRE_RE = re.compile(r"(?<=Asso)Carrer|(?<=Aso)Carrer|Carrer$")
 _PUNTO_ARTEFACTO_RE = re.compile(r"Carrer(?=[a-z]{2,4}(?:$|/))|(?<=\b[A-Z])Carrer|(?<=Asso)Carrer")
 
@@ -118,11 +131,18 @@ def _es_palabra(pieza: str) -> bool:
 
 
 class ReparadorTexto:
+    """Aprende las palabras de una fuente y las usa para reparar sus textos."""
+
     def __init__(
         self,
         textos_corpus: Iterable[str] = (),
         catalogo: CatalogoMunicipios | None = None,
     ) -> None:
+        """Cuenta las palabras de `textos_corpus` y suma las que se conocen de antemano.
+
+        Los valores que se suman dan más peso a las partículas, que son las que más se pegan, y
+        algo a las palabras habituales y a los nombres de municipios.
+        """
         conteo: Counter[str] = Counter()
         for texto in textos_corpus:
             for pieza in _PIEZA_RE.findall(texto or ""):
@@ -146,6 +166,10 @@ class ReparadorTexto:
 
     @staticmethod
     def _eliminar_compuestos(conteo: Counter[str]) -> None:
+        """Quita del conteo las palabras que en realidad son varias pegadas ("perlapau").
+
+        Si se quedaran, se tomarían por palabras conocidas y no se separarían.
+        """
         particulas = sorted(
             (p.replace("’", "'") for p in PARTICULAS if len(p.rstrip("'")) >= 2),
             key=len,
@@ -176,12 +200,18 @@ class ReparadorTexto:
                 base_confiable.add(palabra)
 
     def _coste(self, palabra: str) -> float:
+        """Cuanto más frecuente es la palabra, menos cuesta; las desconocidas, según su largo."""
         cuenta = self._conteo.get(palabra)
         if cuenta:
             return math.log(self._total / cuenta) + 1.0
         return math.log(self._total) + 3.5 * len(palabra)
 
     def _segmentar(self, pieza: str) -> list[str]:
+        """Divide una pieza en palabras con el menor coste total.
+
+        `mejor[fin]` es el coste mínimo de dividir las `fin` primeras letras y `origen[fin]`,
+        dónde empieza su última palabra. Al acabar se recorre `origen` hacia atrás para sacarlas.
+        """
         minuscula = pieza.lower().replace("’", "'")
         n = len(minuscula)
         mejor = [0.0] + [math.inf] * n
@@ -205,6 +235,7 @@ class ReparadorTexto:
         return resultado
 
     def _separar_sufijos(self, trozo: str) -> list[str]:
+        """Separa las partículas que siguen pegadas al final de una palabra larga."""
         clave = trozo.lower()
         if len(clave) < 8:
             return [trozo]
@@ -214,6 +245,10 @@ class ReparadorTexto:
         return [trozo]
 
     def reparar_texto(self, texto: str | None, *, es_nombre: bool = False) -> str | None:
+        """Repone los espacios de un nombre o una dirección; `None` si está vacío.
+
+        Las siglas (todo en mayúsculas) y los números se dejan como están.
+        """
         if texto is None:
             return None
         if es_nombre:
@@ -241,6 +276,7 @@ class ReparadorTexto:
 
     @staticmethod
     def _necesita_espacio(anterior: str, actual: str) -> bool:
+        """Decide si va un espacio entre dos piezas según signos, apóstrofos y números."""
         if actual[0] in _SIN_ESPACIO_ANTES or anterior[-1] in _SIN_ESPACIO_DESPUES:
             return False
         if anterior[-1] in "'’":
@@ -255,6 +291,7 @@ class ReparadorTexto:
 
     @staticmethod
     def _restaurar_dominio(dominio: str) -> str | None:
+        """Repone el punto de la terminación: 'entitatorg' -> 'entitat.org'."""
         dominio = _PUNTO_ARTEFACTO_RE.sub(".", dominio).lower()
         if "." in dominio.strip("."):
             return dominio.strip(".")
@@ -264,6 +301,7 @@ class ReparadorTexto:
         return None
 
     def reparar_email(self, texto: str | None) -> str | None:
+        """Repara uno o varios correos y los une con ' / '; `None` si alguno no es reparable."""
         if texto is None or not texto.strip():
             return None
         candidatos = [c for c in _SEPARADOR_CORREOS_RE.split(texto.strip()) if c]
@@ -281,6 +319,7 @@ class ReparadorTexto:
         return " / ".join(reparados) if reparados else None
 
     def reparar_url(self, texto: str | None) -> str | None:
+        """Repara una dirección web y su 'http://'; `None` si no se reconoce el dominio."""
         if texto is None or not texto.strip():
             return None
         texto = texto.strip()
@@ -300,8 +339,5 @@ class ReparadorTexto:
 
     @staticmethod
     def email_valido(correo: str | None) -> bool:
+        """Comprueba el formato de todos los correos unidos con ' / '."""
         return bool(correo) and all(_CORREO_RE.match(c) for c in correo.split(" / "))
-
-    @staticmethod
-    def clave(texto: str | None) -> str:
-        return clave_texto(texto)

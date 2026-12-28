@@ -38,7 +38,7 @@ Buscador-ONGD/
 │   ├── tests/                  # Tests unitarios e integración con pytest
 │   └── app/
 │       ├── main.py             # Punto de entrada FastAPI y configuración CORS
-│       ├── core/               # Configuración global (pydantic-settings)
+│       ├── core/               # Configuración, cancelación de cargas y comparación de textos
 │       ├── db/                 # Motor y sesiones SQLAlchemy 2.0 + psycopg v3
 │       ├── models/             # Modelos del almacén (Provincia, Localidad, Entidad)
 │       ├── schemas/            # Esquemas Pydantic (formato común, errores, reparaciones)

@@ -15,14 +15,14 @@ Notas de diseño (según especificación del profesor):
 """
 
 import re
-import unicodedata
 from typing import Any
 
 import httpx
 
 from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
-from app.extractors.catalogo_municipios import clave_texto, provincias_municipios_can
+from app.core.texto import clave_texto, en_mayusculas
+from app.extractors.catalogo_municipios import provincias_municipios_can
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
@@ -33,19 +33,53 @@ from app.extractors.common import (
 from app.models.ambito import Ambito
 from app.scraper.geocoder import GeoScraper, ScraperGeo
 
-# Ruta por defecto a los datos de Canarias
-
 PROVINCIAS_CAN: dict[str, str] = {
     "35": "Las Palmas",
     "38": "Santa Cruz de Tenerife",
 }
 
+# Rectángulo que contiene a la comunidad, para descartar coordenadas erróneas.
 LAT_MIN_CAN, LAT_MAX_CAN = 27.5, 29.6
 LON_MIN_CAN, LON_MAX_CAN = -18.3, -13.3
+
+# --- Ámbito: se obtiene del área y, si es muy amplia, de la subárea ---
+
+_AMBITO_POR_AREA: dict[str, Ambito] = {
+    "TERCERA EDAD": Ambito.MAYORES,
+    "DISCAPACIDAD": Ambito.DISCAPACIDAD,
+    "CENTROS OCUPACIONALES": Ambito.DISCAPACIDAD,
+    "MENORES Y JUVENTUD": Ambito.INFANCIA_Y_JUVENTUD,
+    "MUJER": Ambito.MUJER,
+    "EXCLUSION SOCIAL": Ambito.INCLUSION_SOCIAL,
+    "DROGODEPENDENCIA": Ambito.SALUD_Y_ATENCION_SOCIOSANITARIA,
+}
+
+# Textos que se buscan dentro de la subárea, por orden: vale el primero que aparezca.
+_AMBITO_POR_SUBAREA_DE_VARIOS: tuple[tuple[str, Ambito], ...] = (
+    ("MIGRACI", Ambito.MIGRACION),
+    ("COMEDORES SOCIALES", Ambito.INCLUSION_SOCIAL),
+    ("INSERCI", Ambito.INCLUSION_SOCIAL),
+    ("LGTBI", Ambito.INCLUSION_SOCIAL),
+    ("TRABAJADORES EMPRESARIOS", Ambito.EMPLEO_E_INSERCION_LABORAL),
+    ("ASOCIACIONES DE ENFERMOS", Ambito.SALUD_Y_ATENCION_SOCIOSANITARIA),
+    ("SOCIO-SANITARIA", Ambito.SALUD_Y_ATENCION_SOCIOSANITARIA),
+    ("TERAPIAS Y SALUD", Ambito.SALUD_Y_ATENCION_SOCIOSANITARIA),
+    ("ASOCIACIONES DE VECINOS", Ambito.VOLUNTARIADO_Y_PARTICIPACION_COMUNITARIA),
+    ("CULTURALES DEPORTIVAS", Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO),
+    ("CIENCIA TECNOLOG", Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO),
+    ("PATRIMONIO", Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO),
+)
+_AMBITO_POR_SUBAREA_DE_VOLUNTARIADO: tuple[tuple[str, Ambito], ...] = (
+    ("SERVICIOS SOCIALES", Ambito.INCLUSION_SOCIAL),
+    ("SOLIDARIDAD", Ambito.INCLUSION_SOCIAL),
+    ("EDUCACI", Ambito.EDUCACION_Y_FORMACION),
+    ("SANITARIOS", Ambito.SALUD_Y_ATENCION_SOCIOSANITARIA),
+)
 
 _CP_RE = re.compile(r"^\d{5}$")
 _PREFIJO_ESP_RE = re.compile(r"^(?:\(34\)|\+34)+")
 _TELEFONO_RE = re.compile(r"^[6789]\d{8}$")
+# Vías cuyo nombre ya empieza por su tipo ("Calle Mayor"): no hay que añadírselo otra vez.
 _PREFIJO_VIA_RE = re.compile(
     r"^(?:c/|(?:"
     r"calle|cl\.?|avda\.?|avenida|ctra\.?|carretera|carre\.?|paseo|plaza|pza\.?|"
@@ -55,6 +89,7 @@ _PREFIJO_VIA_RE = re.compile(
     r")(?=\s|$))",
     re.IGNORECASE,
 )
+# Abreviaturas de la fuente que los buscadores de direcciones no entienden.
 _TIPOS_VIA_BUSQUEDA: dict[str, str] = {
     "avda": "Avenida",
     "branc": "Barranco",
@@ -74,156 +109,47 @@ _TIPOS_VIA_BUSQUEDA: dict[str, str] = {
 
 
 def _texto(fila: dict[str, Any], clave: str) -> str:
+    """Valor del campo como texto sin espacios alrededor; vacío si es nulo."""
     val = fila.get(clave)
     return str(val).strip() if val is not None else ""
 
 
 def _es_centinela(valor: str) -> bool:
+    """Indica si el campo está vacío o marcado como desconocido ('_U') en la fuente."""
     return valor.strip().upper() in ("", "_U")
 
 
-def _normalizar_clave(texto: str) -> str:
-    descompuesto = unicodedata.normalize("NFD", texto)
-    sin_tildes = "".join(c for c in descompuesto if unicodedata.category(c) != "Mn")
-    return " ".join(sin_tildes.upper().split())
+def _mapear_ambito(denominacion: str, area: str, subarea: str) -> Ambito | None:
+    """Clasifica una entidad en un ámbito, o devuelve `None` si no encaja en ninguno.
 
-
-def _mapear_ambito(
-    denominacion: str,
-    area_nombre: str,
-    subarea_nombre: str,
-) -> Ambito | None:
-    """Clasifica una entidad en uno de los 12 ámbitos globales.
-
-    Reglas de mapeo semántico:
-    - SALUD_MENTAL:
-        Si denominacion contiene 'salud mental' o 'enfermedad mental' (prioritario,
-        incluso sobre Discapacidad o Varios).
+    1. La salud mental solo se reconoce por el nombre: la fuente la incluye en Discapacidad.
+    2. Las áreas concretas tienen un ámbito directo.
+    3. "Varios" y "Voluntariado" agrupan muchas cosas y se concretan con la subárea.
     """
-    denom_norm = _normalizar_clave(denominacion)
-    area_norm = _normalizar_clave(area_nombre)
-    sub_norm = _normalizar_clave(subarea_nombre)
+    clave_nombre = en_mayusculas(denominacion)
+    clave_area = en_mayusculas(area)
+    clave_subarea = en_mayusculas(subarea)
 
-    if "SALUD MENTAL" in denom_norm or "ENFERMEDAD MENTAL" in denom_norm:
+    if "SALUD MENTAL" in clave_nombre or "ENFERMEDAD MENTAL" in clave_nombre:
         return Ambito.SALUD_MENTAL
+    if clave_area in _AMBITO_POR_AREA:
+        return _AMBITO_POR_AREA[clave_area]
 
-    """
-    - MAYORES:
-        Si area_nombre == 'Tercera Edad'.
-    """
-    if area_norm == "TERCERA EDAD":
-        return Ambito.MAYORES
+    if clave_area == "VARIOS":
+        if clave_subarea in ("_U", "OTROS"):
+            return Ambito.INCLUSION_SOCIAL
+        for texto, ambito in _AMBITO_POR_SUBAREA_DE_VARIOS:
+            if texto in clave_subarea:
+                return ambito
 
-    """
-    - DISCAPACIDAD:
-        Si area_nombre in ('Discapacidad', 'Centros Ocupacionales') y denominacion
-        no indica salud mental.
-    """
-    if area_norm in ("DISCAPACIDAD", "CENTROS OCUPACIONALES"):
-        return Ambito.DISCAPACIDAD
-
-    """
-    - INFANCIA_Y_JUVENTUD:
-        Si area_nombre == 'Menores Y Juventud'.
-    """
-    if area_norm == "MENORES Y JUVENTUD":
-        return Ambito.INFANCIA_Y_JUVENTUD
-
-    """
-    - MUJER:
-        Si area_nombre == 'Mujer'.
-    """
-    if area_norm == "MUJER":
-        return Ambito.MUJER
-
-    """
-    - MIGRACION:
-        Si area_nombre == 'Varios' y subarea_nombre == 'Migración'.
-    """
-    if area_norm == "VARIOS" and "MIGRACI" in sub_norm:
-        return Ambito.MIGRACION
-
-    """
-    - INCLUSION_SOCIAL:
-        Si area_nombre == 'Exclusión Social', o
-        (area_nombre == 'Varios' y subarea contiene 'Comedores Sociales',
-        'Inserción Social' o 'Igualdad LGTBI'), o
-        (area_nombre == 'Voluntariado' y subarea contiene 'Servicios Sociales' o 'Solidaridad'), o
-        (area_nombre == 'Varios' y subarea_nombre in ('_U', 'Otros')).
-    """
-    if (
-        area_norm == "EXCLUSION SOCIAL"
-        or (
-            area_norm == "VARIOS"
-            and any(k in sub_norm for k in ["COMEDORES SOCIALES", "INSERCI", "LGTBI"])
-        )
-        or (
-            area_norm == "VOLUNTARIADO"
-            and any(k in sub_norm for k in ["SERVICIOS SOCIALES", "SOLIDARIDAD"])
-        )
-        or (area_norm == "VARIOS" and sub_norm in ("_U", "OTROS"))
-    ):
-        return Ambito.INCLUSION_SOCIAL
-
-    """
-    - EDUCACION_Y_FORMACION:
-        Si area_nombre == 'Voluntariado' y subarea contiene 'Educación'.
-    """
-    if area_norm == "VOLUNTARIADO" and "EDUCACI" in sub_norm:
-        return Ambito.EDUCACION_Y_FORMACION
-
-    """
-    - EMPLEO_E_INSERCION_LABORAL:
-        Si area_nombre == 'Varios' y subarea contiene
-        'Asociaciones De Trabajadores Empresarios Sindicatos Colegios Profesionales'.
-    """
-    if area_norm == "VARIOS" and "TRABAJADORES EMPRESARIOS" in sub_norm:
-        return Ambito.EMPLEO_E_INSERCION_LABORAL
-
-    """
-    - SALUD_Y_ATENCION_SOCIOSANITARIA:
-        Si area_nombre == 'Drogodependencia', o
-        (area_nombre == 'Varios' y subarea contiene 'Asociaciones De Enfermos',
-        'SociO-Sanitaria' o 'Terapias Y Salud'), o
-        (area_nombre == 'Voluntariado' y subarea contiene 'Asuntos Sanitarios').
-    """
-    if (
-        area_norm == "DROGODEPENDENCIA"
-        or (
-            area_norm == "VARIOS"
-            and any(
-                k in sub_norm
-                for k in ["ASOCIACIONES DE ENFERMOS", "SOCIO-SANITARIA", "TERAPIAS Y SALUD"]
-            )
-        )
-        or (area_norm == "VOLUNTARIADO" and "SANITARIOS" in sub_norm)
-    ):
-        return Ambito.SALUD_Y_ATENCION_SOCIOSANITARIA
-
-    """
-    - VOLUNTARIADO_Y_PARTICIPACION_COMUNITARIA:
-        Si area_nombre == 'Voluntariado' (medio ambiente, protección civil, general o '_U'), o
-        (subarea_nombre contiene 'Asociaciones De Vecinos').
-    """
-    if area_norm == "VOLUNTARIADO" or "ASOCIACIONES DE VECINOS" in sub_norm:
+    if clave_area == "VOLUNTARIADO":
+        for texto, ambito in _AMBITO_POR_SUBAREA_DE_VOLUNTARIADO:
+            if texto in clave_subarea:
+                return ambito
         return Ambito.VOLUNTARIADO_Y_PARTICIPACION_COMUNITARIA
 
-    """
-    - CULTURA_Y_DESARROLLO_COMUNITARIO:
-        Si area_nombre == 'Varios' y subarea contiene 'Asociaciones Culturales Deportivas' o
-        'Ciencia Tecnología Investigación... Patrimonio Histórico'.
-    """
-    if area_norm == "VARIOS" and (
-        "CULTURALES DEPORTIVAS" in sub_norm
-        or "CIENCIA TECNOLOG" in sub_norm
-        or "PATRIMONIO" in sub_norm
-    ):
-        return Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO
-
-    """
-    Retorna:
-        El valor correspondiente de `Ambito` o `None` si no encaja en ninguna regla.
-    """
+    if "ASOCIACIONES DE VECINOS" in clave_subarea:
+        return Ambito.VOLUNTARIADO_Y_PARTICIPACION_COMUNITARIA
     return None
 
 
@@ -397,6 +323,7 @@ def _normalizar_url(pagina_web: str) -> tuple[str | None, bool]:
 
 
 def _es_codigo_provincia_valido(cod: str) -> bool:
+    """Indica si es el código de una provincia española (del 01 al 52)."""
     return len(cod) == 2 and cod.isdigit() and 1 <= int(cod) <= 52
 
 
@@ -853,11 +780,16 @@ class ExtractorCAN:
             return None
 
     def extraer(self) -> ResultadoExtraccion:
+        """Obtiene los registros del wrapper y los convierte en entidades del modelo global.
+
+        No falla si el wrapper no responde: lo anota como error y devuelve el informe vacío.
+        """
         resultado = ResultadoExtraccion(fuente=Fuente.CAN)
         datos = self._leer_wrapper(resultado)
         if datos is None:
             return resultado
 
+        # Un scraper recibido desde fuera lo cierra quien lo creó; el propio, al terminar.
         scraper_propio: ScraperGeo | None = None
         scraper_activo: GeoScraper | None = self.scraper
         if scraper_activo is None and self.usar_scraper:

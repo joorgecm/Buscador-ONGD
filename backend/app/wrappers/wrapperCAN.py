@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
 from app.schemas.origen_can import EntidadCANOrigen
+from app.wrappers.comun import contiene_texto, es_igual, resolver_ruta
 
 CAMPOS_ORIGEN_CAN: tuple[str, ...] = (
     "nif",
@@ -39,18 +40,11 @@ def _normalizar_celda(valor: Any) -> str | None:
     return str(valor)
 
 
-def _contiene_texto(valor_campo: str | None, filtro: str) -> bool:
-    if valor_campo is None:
-        return False
-    return filtro.strip().casefold() in valor_campo.casefold()
-
-
 class WrapperCAN:
     def __init__(self, json_path: Path | str | None = None) -> None:
-        ruta = Path(json_path) if json_path is not None else settings.CAN_JSON_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        self.json_path: Path = ruta
+        self.json_path: Path = resolver_ruta(
+            json_path if json_path is not None else settings.CAN_JSON_PATH
+        )
 
     def _leer_registros(self) -> list[dict[str, Any]]:
         if not self.json_path.is_file():
@@ -116,28 +110,12 @@ class WrapperCAN:
         isla: str | None,
         area: str | None,
     ) -> bool:
-        if numero_registro is not None and (
-            entidad.numero_registro is None
-            or entidad.numero_registro.strip() != numero_registro.strip()
-        ):
-            return False
-        if nif is not None and (
-            entidad.nif is None or entidad.nif.strip().casefold() != nif.strip().casefold()
-        ):
-            return False
-        if denominacion is not None and not _contiene_texto(entidad.denominacion, denominacion):
-            return False
-        if provincia is not None and not _contiene_texto(
-            entidad.direccion_provincia_nombre, provincia
-        ):
-            return False
-        if municipio is not None and not _contiene_texto(
-            entidad.direccion_municipio_nombre, municipio
-        ):
-            return False
-        if isla is not None and not _contiene_texto(entidad.direccion_isla_nombre, isla):
-            return False
-        if area is not None and not _contiene_texto(entidad.area_nombre, area):
-            return False
-        return True
-
+        return (
+            es_igual(entidad.numero_registro, numero_registro)
+            and es_igual(entidad.nif, nif, ignorar_mayusculas=True)
+            and contiene_texto(entidad.denominacion, denominacion)
+            and contiene_texto(entidad.direccion_provincia_nombre, provincia)
+            and contiene_texto(entidad.direccion_municipio_nombre, municipio)
+            and contiene_texto(entidad.direccion_isla_nombre, isla)
+            and contiene_texto(entidad.area_nombre, area)
+        )
