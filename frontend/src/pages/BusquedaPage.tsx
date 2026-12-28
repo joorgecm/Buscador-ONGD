@@ -64,8 +64,8 @@ function TablaResultados({ entidades }: { entidades: Entidad[] }) {
 }
 
 /**
- * Pantalla de búsqueda. El formulario y el mapa son independientes: buscar solo cambia
- * la tabla de resultados, y el mapa muestra siempre todas las entidades del almacén.
+ * Pantalla de búsqueda. Buscar cambia la tabla de resultados; el mapa muestra todas las
+ * entidades del almacén salvo que se marque "Ajustar a la búsqueda".
  */
 export default function BusquedaPage() {
   const [filtros, setFiltros] = useState<FiltrosBusqueda>(SIN_FILTROS)
@@ -175,7 +175,7 @@ export default function BusquedaPage() {
               onClick={cancelar}
               className="px-4 py-2 text-sm rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer"
             >
-              Cancelar
+              Limpiar
             </button>
             <button
               type="submit"
@@ -188,7 +188,7 @@ export default function BusquedaPage() {
         </form>
 
         <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs p-6">
-          <MapaEntidades />
+          <MapaEntidades resultados={resultados} />
         </div>
       </div>
 
