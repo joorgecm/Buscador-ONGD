@@ -157,6 +157,40 @@ def test_extractor_cv_reparaciones_y_errores(tmp_path: Path) -> None:
     assert campos_esperados <= campos_reparados
 
 
+def test_extractor_cv_unifica_el_municipio_por_codigo_ine(tmp_path: Path) -> None:
+    def fila(id_: int, cod_ine: str, municipio: str) -> str:
+        return (
+            f"POINT (752000 4430000),{id_},RESIDENCIAS,Centro {id_},C/ Mayor {id_},{cod_ine},"
+            f"Castelló/Castellón,{municipio},PERSONAS MAYORES,PERSONAS MAYORES,"
+            "zero@gva.es,0,752000,4430000"
+        )
+
+    csv_eval = tmp_path / "municipios.csv"
+    lineas = [
+        "WKT,id,tipo_centro,nombre,domici,cod_ine_mun,provincia,municipio,"
+        "sector,clasificacion,email,telefono,x_25830,y_25830",
+        fila(1, "12040", "Castelló de la Plana"),
+        fila(2, "12040", "Castellón de la Plana"),
+        fila(3, "12999", "Pueblo Nuevo"),
+        fila(4, "12040", ""),
+    ]
+    csv_eval.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+    res = ExtractorCV(cliente=cliente_cv(csv_eval), usar_scraper=False).extraer()
+
+    # Un código que no está en el catálogo conserva su nombre; sin municipio se rechaza.
+    assert [e.nombre_localidad for e in res.entidades] == [
+        "Castelló de la Plana",
+        "Castelló de la Plana",
+        "Pueblo Nuevo",
+    ]
+    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [(5, "municipio", TipoError.NULO)]
+    unificados = [
+        (r.fila, r.valor_antes, r.valor_despues) for r in res.reparaciones if r.campo == "municipio"
+    ]
+    assert unificados == [(3, "Castellón de la Plana", "Castelló de la Plana")]
+
+
 def test_extractor_cv_informa_archivo_inexistente(tmp_path: Path) -> None:
     res = ExtractorCV(cliente=cliente_cv(tmp_path / "no_existe.csv"), usar_scraper=False).extraer()
 

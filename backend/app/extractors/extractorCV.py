@@ -7,6 +7,7 @@ from pyproj import Transformer
 
 from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
+from app.extractors.catalogo_municipios import nombres_municipios_cv
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
@@ -149,6 +150,7 @@ class ExtractorCV:
         resultado: ResultadoExtraccion,
     ) -> ResultadoExtraccion:
 
+        nombres_municipios = nombres_municipios_cv()
         ids_vistos: set[str] = set()
         claves_vistas: set[tuple[str, str, str, str, str]] = set()
 
@@ -185,6 +187,9 @@ class ExtractorCV:
             if provincia_info is None:
                 continue
             codigo_provincia, nombre_provincia = provincia_info
+            nombre_localidad = self._unificar_municipio(
+                reg, nombre_localidad, nombres_municipios, resultado
+            )
 
             direccion = reg.domici.strip() if reg.domici and reg.domici.strip() else None
             descripcion = (
@@ -280,6 +285,27 @@ class ExtractorCV:
                 f"Valor de sector no reconocido: '{reg.sector.strip()}'",
             )
         return None
+
+    @staticmethod
+    def _unificar_municipio(
+        reg: EntidadCVOrigen,
+        nombre: str,
+        nombres_municipios: dict[str, str],
+        resultado: ResultadoExtraccion,
+    ) -> str:
+        """Usa el nombre oficial del código INE para no duplicar localidades."""
+        codigo = reg.cod_ine_mun.strip().zfill(5) if reg.cod_ine_mun else ""
+        oficial = nombres_municipios.get(codigo)
+        if oficial is None or oficial == nombre:
+            return nombre
+        resultado.reparacion(
+            reg.fila,
+            "municipio",
+            reg.municipio,
+            oficial,
+            "Nombre del municipio unificado según su código INE",
+        )
+        return oficial
 
     def _resolver_provincia(
         self, reg: EntidadCVOrigen, resultado: ResultadoExtraccion
