@@ -7,6 +7,7 @@ from app.scraper.geocoder import (
     ScraperGeo,
     extraer_cp_de_texto,
     limpiar_direccion_busqueda,
+    variantes_direccion,
 )
 
 
@@ -21,6 +22,36 @@ def test_limpiar_direccion_busqueda() -> None:
         == "Avenida de Jubalcoy, 34"
     )
     assert limpiar_direccion_busqueda("C/ Pintor Sorolla. núm. 28") == "Calle Pintor Sorolla. 28"
+
+
+def test_variantes_direccion_quita_piso_y_puerta() -> None:
+    assert variantes_direccion("Av Meridiana 30-32, entl 2º B")[-1] == "Avenida Meridiana 30"
+    assert variantes_direccion("Via Laietana 48 Apral 2")[-1] == "Via Laietana 48"
+    assert variantes_direccion("Calle 25 de Abril 3 2ºB")[-1] == "Calle 25 de Abril 3"
+    assert variantes_direccion("Avdadela Ràpitanº 49") == ["Avenida de la Ràpita 49"]
+    assert variantes_direccion("Calle Méjico 5") == ["Calle México 5"]
+    assert variantes_direccion(None) == []
+
+
+def test_direccion_no_encontrada_no_usa_el_centro_del_municipio() -> None:
+    scraper = ScraperGeo(usar_selenium=False, min_intervalo_seg=0.0)
+    centro = [{"display_name": "Barcelona, Barcelonès, España", "lat": "41.38", "lon": "2.17"}]
+    otra_calle = {
+        "address": "BARCELONA",
+        "muni": "Calafell",
+        "postalCode": "43882",
+        "lat": 41.19,
+        "lng": 1.6,
+    }
+    with (
+        patch("app.scraper.geocoder.httpx.get") as get,
+        patch.object(scraper, "_peticion_cartociudad", return_value=otra_calle),
+    ):
+        get.return_value.json.return_value = centro
+        res = scraper.geocodificar(
+            direccion="Calle Inventada 5", municipio="Barcelona", provincia="Barcelona"
+        )
+    assert res == DatosGeo()
 
 
 def test_extraer_cp_de_texto() -> None:

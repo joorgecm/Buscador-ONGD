@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import time
+import unicodedata
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Protocol, Self
@@ -26,6 +27,10 @@ CARTOCIUDAD_API_FIND = "https://www.cartociudad.es/geocoder/api/geocoder/find"
 CARTOCIUDAD_API_REVERSE = "https://www.cartociudad.es/geocoder/api/geocoder/reverseGeocode"
 
 USER_AGENT = "BuscadorONGD-IEI-UPV/1.0"
+_PALABRAS_COMUNES = set(
+    "de del dels la las los el els les al san sant santa "
+    "calle carrer avenida avinguda plaza placa paseo passeig camino cami carretera via".split()
+)
 _CP_ESP_RE = re.compile(r"\b(?:0[1-9]|[1-4]\d|5[0-2])\d{3}\b")
 
 
@@ -53,6 +58,10 @@ def limpiar_direccion_busqueda(direccion: str | None) -> str:
         return ""
     texto = re.sub(r"\([^)]*\)", " ", direccion)
     reemplazos = (
+        # Palabras pegadas en origen: "Avdadela Ràpitanº 49" -> "Avda de la Ràpita 49".
+        (r"^(avda|avinguda|avenida|carrer|calle|passeig|paseo|plaça|plaza)dela\s", r"\1 de la "),
+        (r"^(avda|avinguda|avenida|carrer|calle|passeig|paseo|plaça|plaza)(del?s?)\s", r"\1 \2 "),
+        (r"(?<=\w)n[º°]\s*(?=\d)", " "),
         (r"\bC/\s*", "Calle "),
         (r"\bCL\.?\s+", "Calle "),
         (r"\bAVDA\.?\s+", "Avenida "),
@@ -68,11 +77,63 @@ def limpiar_direccion_busqueda(direccion: str | None) -> str:
         (r"\bPTA\.?\s*\w+", ""),
         (r"\bN[ÚU]M\.?\s*", ""),
         (r"\bN[º°.]+\s*", ""),
+        # Las dos grafías son válidas, pero los callejeros usan la oficial.
+        (r"\bM[ÉE]JICO\b", "México"),
     )
     for patron, sustituto in reemplazos:
         texto = re.sub(patron, sustituto, texto, flags=re.IGNORECASE)
     texto = re.sub(r"\s+,", ",", texto)
     return " ".join(texto.split()).strip(" ,.-")
+
+
+def variantes_direccion(direccion: str | None) -> list[str]:
+    """Dirección limpia y, si lleva piso o puerta detrás del número, solo calle y número."""
+    completa = limpiar_direccion_busqueda(direccion)
+    if not completa:
+        return []
+    variantes = [completa]
+    # El número no puede ir seguido de "de": en "Calle 25 de Abril 3" el portal es el 3.
+    portal = re.match(r"^(.*?[^\W\d]{2,}.*?)[\s,]+(\d+)\b(?!\s+de\b)", completa, re.IGNORECASE)
+    if portal is not None:
+        corta = f"{portal.group(1).strip(' ,.-')} {portal.group(2)}"
+        if corta.replace(",", "") != completa.replace(",", ""):
+            variantes.append(corta)
+    return variantes
+
+
+def _claves_toponimo(nombre: str) -> set[str]:
+    sin_tildes = "".join(
+        c
+        for c in unicodedata.normalize("NFD", nombre.casefold())
+        if unicodedata.category(c) != "Mn"
+    )
+    return {re.sub(r"[^a-z0-9]", "", parte) for parte in sin_tildes.split("/")} - {""}
+
+
+def _palabras(texto: str) -> set[str]:
+    """Palabras que distinguen un nombre, sin tildes, artículos ni preposiciones."""
+    sin_tildes = "".join(
+        c for c in unicodedata.normalize("NFD", texto.casefold()) if unicodedata.category(c) != "Mn"
+    )
+    return set(re.findall(r"[a-z]{2,}", sin_tildes)) - _PALABRAS_COMUNES
+
+
+def _coincide_con_consulta(datos: dict[str, Any], consulta: str, municipio: str) -> bool:
+    """Descarta las respuestas de CartoCiudad que son otra calle u otro municipio.
+
+    Si no encuentra la calle responde con la más parecida: para una calle inexistente de
+    Barcelona devuelve la "Calle Barcelona" de Calafell.
+    """
+    calle = _palabras(limpiar_direccion_busqueda(str(datos.get("address") or "")))
+    calle_pedida = _palabras(consulta.split(",")[0])
+    municipio_devuelto = _palabras(str(datos.get("muni") or ""))
+    return bool(calle & calle_pedida) and bool(municipio_devuelto & _palabras(municipio))
+
+
+def _es_centro_municipio(nombre_resultado: str, municipio: str) -> bool:
+    """Indica si el resultado es el propio municipio y no una dirección dentro de él."""
+    primera_parte = nombre_resultado.split(",")[0]
+    return bool(_claves_toponimo(primera_parte) & _claves_toponimo(municipio))
 
 
 def extraer_cp_de_texto(texto: str | None) -> str | None:
@@ -193,20 +254,20 @@ class ScraperGeo:
         longitud: float | None = None,
     ) -> DatosGeo:
         self._comprobar_cancelacion()
-        resultado = DatosGeo(latitud=latitud, longitud=longitud)
-
         if latitud is not None and longitud is not None:
             resultado = self._resolver_inversa(latitud, longitud)
+            if resultado.codigo_postal is None:
+                respaldo = self._resolver_directa(direccion, municipio, provincia)
+                resultado.codigo_postal = respaldo.codigo_postal
         else:
             resultado = self._resolver_directa(direccion, municipio, provincia)
-
-        if resultado.codigo_postal is None and (direccion or municipio):
-            respaldo_dir = self._resolver_directa(direccion, municipio, provincia)
-            if respaldo_dir.codigo_postal is not None:
-                resultado.codigo_postal = respaldo_dir.codigo_postal
-            if resultado.latitud is None:
-                resultado.latitud = respaldo_dir.latitud
-                resultado.longitud = respaldo_dir.longitud
+            if (
+                resultado.codigo_postal is None
+                and resultado.latitud is not None
+                and resultado.longitud is not None
+            ):
+                # Se encontró la dirección pero sin código postal: se busca por su posición.
+                resultado = self._resolver_inversa(resultado.latitud, resultado.longitud)
 
         # No devolver un resultado a medias de una carga cancelada.
         self._comprobar_cancelacion()
@@ -254,31 +315,34 @@ class ScraperGeo:
     def _resolver_directa(
         self, direccion: str | None, municipio: str, provincia: str
     ) -> DatosGeo:
+        """Busca la dirección; si no aparece, devuelve `DatosGeo` vacío.
+
+        No recurre al centro del municipio: serían unas coordenadas y un código postal que
+        no son los de la entidad.
+        """
         mun_limpio = _limpiar_toponimo(municipio)
         prov_limpia = _limpiar_toponimo(provincia)
-        dir_limpia = limpiar_direccion_busqueda(direccion)
-
-        consultas: list[str] = []
-        if dir_limpia:
-            consultas.append(f"{dir_limpia}, {mun_limpio}, {prov_limpia}, España")
-        consultas.append(f"{mun_limpio}, {prov_limpia}, España")
+        consultas = [
+            f"{variante}, {mun_limpio}, {prov_limpia}, España"
+            for variante in variantes_direccion(direccion)
+        ]
 
         for consulta in consultas:
             if self.usar_selenium:
-                via_sel = self._directa_selenium(consulta)
+                via_sel = self._directa_selenium(consulta, municipio)
                 if via_sel.latitud is not None and via_sel.codigo_postal is not None:
                     return via_sel
 
-            via_nom = self._directa_nominatim_http(consulta)
+            via_nom = self._directa_nominatim_http(consulta, municipio)
             if via_nom.latitud is not None and via_nom.codigo_postal is not None:
                 return via_nom
 
-            via_cc = self._directa_cartociudad_http(consulta)
-            if via_cc.latitud is not None or via_cc.codigo_postal is not None:
+            via_cc = self._directa_cartociudad_http(consulta, municipio)
+            if via_cc.latitud is not None:
                 return DatosGeo(
                     codigo_postal=via_cc.codigo_postal or via_nom.codigo_postal,
-                    latitud=via_cc.latitud if via_cc.latitud is not None else via_nom.latitud,
-                    longitud=via_cc.longitud if via_cc.longitud is not None else via_nom.longitud,
+                    latitud=via_cc.latitud,
+                    longitud=via_cc.longitud,
                 )
 
             if via_nom.latitud is not None:
@@ -322,7 +386,7 @@ class ScraperGeo:
         except Exception:
             return DatosGeo(latitud=latitud, longitud=longitud)
 
-    def _directa_selenium(self, consulta: str) -> DatosGeo:
+    def _directa_selenium(self, consulta: str, municipio: str) -> DatosGeo:
         self._comprobar_cancelacion()
         driver = self._obtener_driver()
         if driver is None:
@@ -353,6 +417,8 @@ class ScraperGeo:
 
             primero = resultados[0]
             nombre = primero.find_element(By.CSS_SELECTOR, "span.name").text
+            if _es_centro_municipio(nombre, municipio):
+                return DatosGeo()
             coords_txt = (
                 primero.find_element(By.CSS_SELECTOR, "p.coords").get_attribute("textContent")
                 or ""
@@ -398,7 +464,7 @@ class ScraperGeo:
         except Exception:
             return DatosGeo(latitud=latitud, longitud=longitud)
 
-    def _directa_nominatim_http(self, consulta: str) -> DatosGeo:
+    def _directa_nominatim_http(self, consulta: str, municipio: str) -> DatosGeo:
         self._comprobar_cancelacion()
         try:
             self._respetar_rate_limit()
@@ -419,6 +485,8 @@ class ScraperGeo:
             if not items:
                 return DatosGeo()
             primero = items[0]
+            if _es_centro_municipio(primero.get("display_name") or "", municipio):
+                return DatosGeo()
             cp = extraer_cp_de_texto(
                 primero.get("address", {}).get("postcode")
             ) or extraer_cp_de_texto(primero.get("display_name"))
@@ -438,10 +506,14 @@ class ScraperGeo:
         cp = extraer_cp_de_texto(str(data.get("postalCode") or ""))
         return DatosGeo(codigo_postal=cp, latitud=latitud, longitud=longitud)
 
-    def _directa_cartociudad_http(self, consulta: str) -> DatosGeo:
+    def _directa_cartociudad_http(self, consulta: str, municipio: str) -> DatosGeo:
         self._comprobar_cancelacion()
+        # Sin el país: CartoCiudad lo toma por una calle ("Plaça Espanya").
+        consulta = consulta.removesuffix(", España")
         data = self._peticion_cartociudad(CARTOCIUDAD_API_FIND, {"q": consulta})
         if not isinstance(data, dict):
+            return DatosGeo()
+        if not _coincide_con_consulta(data, consulta, municipio):
             return DatosGeo()
         cp = extraer_cp_de_texto(str(data.get("postalCode") or ""))
         lat = float(data["lat"]) if data.get("lat") is not None else None

@@ -7,6 +7,7 @@ from pyproj import Transformer
 
 from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
+from app.extractors.catalogo_municipios import mismo_municipio, nombres_municipios_cv
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
@@ -149,6 +150,7 @@ class ExtractorCV:
         resultado: ResultadoExtraccion,
     ) -> ResultadoExtraccion:
 
+        nombres_municipios = nombres_municipios_cv()
         ids_vistos: set[str] = set()
         claves_vistas: set[tuple[str, str, str, str, str]] = set()
 
@@ -173,7 +175,9 @@ class ExtractorCV:
                 continue
 
             nombre_localidad = reg.municipio.strip() if reg.municipio else ""
-            if not nombre_localidad:
+            # Sin municipio solo se puede seguir si su código INE está en el catálogo:
+            # `_unificar_municipio` pone después el nombre oficial.
+            if not nombre_localidad and self._nombre_oficial(reg, nombres_municipios) is None:
                 resultado.error(fila, "municipio", TipoError.NULO, "El municipio es nulo")
                 continue
 
@@ -181,10 +185,13 @@ class ExtractorCV:
             if ambito is None:
                 continue
 
-            provincia_info = self._resolver_provincia(reg, resultado)
+            provincia_info = self._resolver_provincia(reg, nombres_municipios, resultado)
             if provincia_info is None:
                 continue
             codigo_provincia, nombre_provincia = provincia_info
+            nombre_localidad = self._unificar_municipio(
+                reg, nombre_localidad, nombres_municipios, resultado
+            )
 
             direccion = reg.domici.strip() if reg.domici and reg.domici.strip() else None
             descripcion = (
@@ -229,6 +236,16 @@ class ExtractorCV:
                 codigo_provincia=codigo_provincia,
                 scraper_activo=scraper_activo,
             )
+
+            # Sin scraper no hay de dónde sacarlo; con él, es un criterio de búsqueda obligatorio.
+            if codigo_postal is None and scraper_activo is not None:
+                resultado.error(
+                    fila,
+                    "codigo_postal",
+                    TipoError.NULO,
+                    "No se pudo obtener un código postal válido para la dirección",
+                )
+                continue
 
             contacto = self._resolver_contacto(reg, resultado)
 
@@ -281,8 +298,39 @@ class ExtractorCV:
             )
         return None
 
+    @staticmethod
+    def _nombre_oficial(reg: EntidadCVOrigen, nombres_municipios: dict[str, str]) -> str | None:
+        """Nombre del municipio según su código INE, o `None` si no está en el catálogo."""
+        codigo = reg.cod_ine_mun.strip().zfill(5) if reg.cod_ine_mun else ""
+        return nombres_municipios.get(codigo)
+
+    def _unificar_municipio(
+        self,
+        reg: EntidadCVOrigen,
+        nombre: str,
+        nombres_municipios: dict[str, str],
+        resultado: ResultadoExtraccion,
+    ) -> str:
+        """Usa el nombre oficial del código INE para no duplicar localidades."""
+        oficial = self._nombre_oficial(reg, nombres_municipios)
+        if oficial is None or oficial == nombre:
+            return nombre
+        resultado.reparacion(
+            reg.fila,
+            "municipio",
+            reg.municipio,
+            oficial,
+            "Nombre del municipio unificado según su código INE"
+            if nombre
+            else "Municipio vacío recuperado a partir de su código INE",
+        )
+        return oficial
+
     def _resolver_provincia(
-        self, reg: EntidadCVOrigen, resultado: ResultadoExtraccion
+        self,
+        reg: EntidadCVOrigen,
+        nombres_municipios: dict[str, str],
+        resultado: ResultadoExtraccion,
     ) -> tuple[str, str] | None:
         fila = reg.fila
         ine_raw = reg.cod_ine_mun.strip() if reg.cod_ine_mun else ""
@@ -307,6 +355,17 @@ class ExtractorCV:
 
         if prefijo_ine and cod_por_nombre:
             if prefijo_ine != cod_por_nombre:
+                # Si el municipio confirma el código INE, lo equivocado es la provincia.
+                if mismo_municipio(reg.municipio, self._nombre_oficial(reg, nombres_municipios)):
+                    nombre_oficial = PROVINCIAS_CV[prefijo_ine]
+                    resultado.reparacion(
+                        fila,
+                        "provincia",
+                        reg.provincia,
+                        nombre_oficial,
+                        "Provincia corregida según el municipio y su código INE",
+                    )
+                    return prefijo_ine, nombre_oficial
                 motivo = (
                     f"Inconsistencia entre cod_ine_mun ('{ine_norm}') "
                     f"y provincia ('{reg.provincia}')"

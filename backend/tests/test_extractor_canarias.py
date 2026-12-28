@@ -38,7 +38,8 @@ class ScraperMock:
 
 def _registro(**overrides: str) -> dict[str, str]:
     base = {
-        "nif": "G35000001",
+        # NIF distinto por registro, para que las filas de un test no sean duplicadas.
+        "nif": f"NIF-{overrides.get('numero_registro', '')}",
         "denominacion": "Entidad Prueba Canarias",
         "numero_registro": "ERE2025CA00001",
         "direccion_tipo_via": "Calle",
@@ -103,9 +104,10 @@ def test_extractor_canarias_muestra_sin_scraper() -> None:
 def test_extractor_canarias_archivo_completo_sin_scraper() -> None:
     res = extraer_canarias(cliente=cliente_can(COMPLETO_JSON), usar_scraper=False)
 
-    assert len(res.entidades) == 723
+    assert len(res.entidades) == 719
     assert Counter((e.campo, e.tipo) for e in res.errores) == {
         ("numero_registro", TipoError.DUPLICADO): 61,
+        ("nif", TipoError.DUPLICADO): 4,
         ("provincia", TipoError.SEMANTICO): 26,
     }
 
@@ -184,6 +186,7 @@ def test_extractor_canarias_scraper_rechaza_cp_y_coords_fuera_de_rango(tmp_path:
     datos = [
         _registro(numero_registro="1"),
         _registro(numero_registro="2"),
+        _registro(numero_registro="3"),
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
@@ -195,17 +198,17 @@ def test_extractor_canarias_scraper_rechaza_cp_y_coords_fuera_de_rango(tmp_path:
             self.idx += 1
             if self.idx == 1:
                 return DatosGeo(codigo_postal="38001", latitud=40.4168, longitud=-3.7038)
+            if self.idx == 3:  # Código postal de la otra provincia.
+                return DatosGeo(codigo_postal="38001", latitud=28.1, longitud=-15.4)
             return DatosGeo()
 
     res = extraer_canarias(cliente=cliente_can(archivo), scraper=ScraperSecuencial())
 
-    assert len(res.entidades) == 2
-    assert res.entidades[0].codigo_postal is None
-    assert res.entidades[0].latitud is None
-    assert res.entidades[1].latitud is None
+    assert res.entidades == []
     assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
         (1, "coordenadas", TipoError.FUERA_DE_RANGO),
         (2, "coordenadas", TipoError.NULO),
+        (3, "codigo_postal", TipoError.NULO),
     ]
 
 
@@ -254,6 +257,39 @@ def test_extractor_canarias_reparaciones_deducciones_y_truncado(tmp_path: Path) 
     assert ent2.nombre_localidad == "La Oliva"
     assert ent2.url is None
     assert ent2.contacto is None
+
+
+def test_extractor_canarias_detecta_duplicado_por_nif(tmp_path: Path) -> None:
+    archivo = tmp_path / "nif.json"
+    datos = [
+        _registro(numero_registro="1", nif="G38400867"),
+        _registro(numero_registro="2", nif="G38400867"),
+        _registro(numero_registro="3", nif="_U"),
+        _registro(numero_registro="4", nif="_U"),
+    ]
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+
+    res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
+
+    # Sin NIF informado no se consideran duplicadas entre sí.
+    assert len(res.entidades) == 3
+    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [(2, "nif", TipoError.DUPLICADO)]
+
+
+def test_extractor_canarias_descarta_telefonos_no_validos(tmp_path: Path) -> None:
+    archivo = tmp_path / "telefonos.json"
+    datos = [
+        _registro(numero_registro="1", telefono_1="(34)928802313", telefono_2="(34)63979131"),
+        _registro(numero_registro="2", telefono_1="(34)+34650393946"),
+        _registro(numero_registro="3", telefono_1="(34)6260101199"),
+    ]
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+
+    res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
+
+    assert [e.contacto for e in res.entidades] == ["Tel: 928802313", "Tel: 650393946", None]
+    descartados = [(r.fila, r.valor_antes) for r in res.reparaciones if "Descartado" in r.regla]
+    assert descartados == [(1, "(34)63979131"), (3, "(34)6260101199")]
 
 
 def test_extractor_canarias_archivo_inexistente_o_invalido(tmp_path: Path) -> None:
@@ -358,21 +394,37 @@ def test_extractor_canarias_tolera_datos_distintos_tipos_e_inconsistencias(
             direccion_municipio_id="38430",
             direccion_municipio_nombre="Tacoronte",
         ),
+        # Nombre de la otra provincia o desconocido: no se sabe qué dato está mal.
+        _registro(
+            numero_registro="13",
+            direccion_municipio_id="38430",
+            direccion_municipio_nombre="Tacoronte",
+        ),
+        _registro(
+            numero_registro="14",
+            direccion_municipio_id="38430",
+            direccion_municipio_nombre="_U",
+        ),
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
     res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
 
-    assert len(res.entidades) == 2
+    assert len(res.entidades) == 3
     assert res.entidades[0].ambito == Ambito.INCLUSION_SOCIAL
     assert res.entidades[0].direccion == "Calle Mayor Nº 28"
     assert res.entidades[0].contacto == "Tel: 928111222"
-    assert res.entidades[1].codigo_provincia == "38"
-    assert res.entidades[1].nombre_provincia == "Santa Cruz de Tenerife"
-    assert res.entidades[1].nombre_localidad == "Tacoronte"
+    # El nombre del municipio confirma la provincia 35: se descarta el código 38001.
+    assert res.entidades[1].codigo_provincia == "35"
+    assert res.entidades[1].nombre_localidad == "Las Palmas de Gran Canaria"
+    assert [r.fila for r in res.reparaciones if r.campo == "direccion_municipio_id"] == [3]
+    assert res.entidades[2].codigo_provincia == "38"
+    assert res.entidades[2].nombre_provincia == "Santa Cruz de Tenerife"
+    assert res.entidades[2].nombre_localidad == "Tacoronte"
     assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
         (1, "registro", TipoError.FORMATO),
-        (3, "provincia", TipoError.SEMANTICO),
+        (5, "provincia", TipoError.SEMANTICO),
+        (6, "provincia", TipoError.SEMANTICO),
     ]
 
 

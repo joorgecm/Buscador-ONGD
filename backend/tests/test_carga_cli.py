@@ -89,6 +89,38 @@ def test_cargar_resultado_reutiliza_geo_y_detecta_duplicados_en_bd() -> None:
         assert vacio.total_entidades == 0
 
 
+def test_recargar_con_otro_ambito_solo_es_duplicado_en_catalunya() -> None:
+    def resultado(fuente: Fuente, ambito: Ambito, direccion: str) -> ResultadoExtraccion:
+        res = ResultadoExtraccion(fuente=fuente)
+        res.entidades.append(
+            EntidadExtraida(
+                nombre="Entidad Uno",
+                ambito=ambito,
+                direccion=direccion,
+                nombre_localidad="Localidad",
+                codigo_provincia="08" if fuente == Fuente.CAT else "46",
+                nombre_provincia="Provincia",
+            )
+        )
+        return res
+
+    with _crear_session_factory()() as db:
+        insertadas = [
+            cargar_resultado_en_bd(db, resultado(*datos)).insertadas
+            for datos in (
+                (Fuente.CAT, Ambito.VOLUNTARIADO_Y_PARTICIPACION_COMUNITARIA, "Carrer Major, 1"),
+                # El modelo ha respondido otro ámbito: sigue siendo la misma entidad.
+                (Fuente.CAT, Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO, "Carrer Major, 1"),
+                (Fuente.CAT, Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO, "Carrer Nou, 2"),
+                # Una residencia mixta de la CV aparece una vez por cada ámbito.
+                (Fuente.CV, Ambito.MAYORES, "Calle Mayor 1"),
+                (Fuente.CV, Ambito.DISCAPACIDAD, "Calle Mayor 1"),
+                (Fuente.CV, Ambito.DISCAPACIDAD, "Calle Mayor 1"),
+            )
+        ]
+    assert insertadas == [1, 0, 1, 1, 1, 0]
+
+
 def test_cli_ejecutar_demo_con_report_md_json(tmp_path: Path) -> None:
     session_factory = _crear_session_factory()
 

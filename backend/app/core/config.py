@@ -3,6 +3,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+_DATOS_DEMO = BACKEND_DIR / "data" / "demo_entrega2"
 
 
 class Settings(BaseSettings):
@@ -15,11 +16,13 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/buscador_ongd"
     DB_CONNECT_TIMEOUT: int = 5  # segundos
 
-    # Rutas a las fuentes de datos originales (por defecto la muestra representativa en data/)
-    CV_CSV_PATH: Path = BACKEND_DIR / "data" / "muestra_entidades_CV_20.csv"
-    CAT_XML_PATH: Path = BACKEND_DIR / "data" / "demo" / "Entitats_ONGD_pretty.xml"
+    # Rutas a las fuentes de datos originales (por defecto las de la demo final)
+    CV_CSV_PATH: Path = _DATOS_DEMO / "entidades_CV.csv"
+    CAT_XML_PATH: Path = _DATOS_DEMO / "Entitats_ONGD_pretty.xml"
     MUNICIPIOS_CAT_PATH: Path = BACKEND_DIR / "data" / "municipios_cat.csv"
-    CAN_JSON_PATH: Path = BACKEND_DIR / "data" / "canarias_sample.json"
+    MUNICIPIOS_CV_PATH: Path = BACKEND_DIR / "data" / "municipios_cv.csv"
+    MUNICIPIOS_CAN_PATH: Path = BACKEND_DIR / "data" / "municipios_can.csv"
+    CAN_JSON_PATH: Path = _DATOS_DEMO / "datos-abiertos-csv-segundo-trimestre26 (2).json"
 
     # URLs base de las APIs de los wrappers (cada fuente es una API independiente)
     WRAPPER_CV_URL: str = "http://127.0.0.1:8001"

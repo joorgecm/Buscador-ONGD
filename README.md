@@ -100,7 +100,7 @@ Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8000/almacen"
 curl -X DELETE http://127.0.0.1:8000/almacen
 ```
 
-Por defecto se cargan muestras pequeñas de cada fuente. Para usar los ficheros completos,
+Por defecto se cargan los ficheros de la demo final (`backend/data/demo_entrega2/`). Para usar otros,
 cambia `CV_CSV_PATH`, `CAT_XML_PATH` y `CAN_JSON_PATH` en `backend/.env`.
 
 1. Entra en el directorio `backend/` y crea tu archivo `.env` a partir de la plantilla:
@@ -165,10 +165,12 @@ npm run dev
 - Aplicación disponible en: `http://localhost:5173` *(con proxy configurado hacia `:8000`)*.
 
 La aplicación se abre en **Carga**. Con el almacén ya cargado, el botón **Ir a la búsqueda** (o el
-menú superior) lleva a **Búsqueda**, que tiene dos partes independientes:
+menú superior) lleva a **Búsqueda**, que tiene dos partes:
 
 - **Formulario**: filtra por localidad, código postal, provincia y tipo, y muestra los resultados
-  en una tabla. No cambia los pines del mapa.
+  en una tabla.
 - **Mapa**: pide todas las entidades al abrirse. Las que quedan muy juntas se agrupan en un círculo
   con su número y se separan al acercar el zoom. Al pulsar un pin se abre un popup con sus datos.
+  Con **Ajustar a la búsqueda** marcado, muestra solo los resultados del formulario y se centra en
+  ellos. **Vista general** vuelve a encuadrar todos los pines.
   El fondo es de OpenStreetMap, así que necesita conexión a internet.

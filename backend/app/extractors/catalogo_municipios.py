@@ -18,6 +18,22 @@ class MunicipioCat:
     cod_provincia: str
 
 
+def _abrir_catalogo(csv_path: Path | str) -> list[dict[str, str]]:
+    ruta = Path(csv_path)
+    if not ruta.is_absolute() and not ruta.exists():
+        ruta = BACKEND_DIR / ruta
+    if not ruta.is_file():
+        raise FileNotFoundError(f"No se encontró el catálogo de municipios en: {ruta}")
+    with ruta.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def nombres_municipios_cv(csv_path: Path | str | None = None) -> dict[str, str]:
+    """Nombre oficial de cada municipio de la Comunitat Valenciana por código INE."""
+    filas = _abrir_catalogo(csv_path if csv_path is not None else settings.MUNICIPIOS_CV_PATH)
+    return {fila["cod_ine"]: fila["nombre"] for fila in filas}
+
+
 def clave_texto(texto: str | None) -> str:
     if not texto:
         return ""
@@ -27,20 +43,25 @@ def clave_texto(texto: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", sin_tildes)
 
 
+def provincias_municipios_can(csv_path: Path | str | None = None) -> dict[str, str]:
+    """Código de provincia de cada municipio de Canarias, por su nombre normalizado."""
+    filas = _abrir_catalogo(csv_path if csv_path is not None else settings.MUNICIPIOS_CAN_PATH)
+    return {clave_texto(fila["nombre"]): fila["cod_provincia"] for fila in filas}
+
+
+def mismo_municipio(nombre: str | None, oficial: str | None) -> bool:
+    """Compara dos nombres, que pueden ser bilingües ('Elx/Elche'), sin tildes ni mayúsculas."""
+    claves_nombre = {clave_texto(parte) for parte in (nombre or "").split("/")} - {""}
+    claves_oficial = {clave_texto(parte) for parte in (oficial or "").split("/")} - {""}
+    return bool(claves_nombre & claves_oficial)
+
+
 class CatalogoMunicipios:
     def __init__(self, csv_path: Path | str | None = None) -> None:
-        ruta = Path(csv_path) if csv_path is not None else settings.MUNICIPIOS_CAT_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        if not ruta.is_file():
-            raise FileNotFoundError(f"No se encontró el catálogo de municipios en: {ruta}")
-
-        self.municipios: list[MunicipioCat] = []
-        with ruta.open(encoding="utf-8", newline="") as f:
-            for fila in csv.DictReader(f):
-                self.municipios.append(
-                    MunicipioCat(fila["cod_ine"], fila["nombre"], fila["cod_provincia"])
-                )
+        filas = _abrir_catalogo(csv_path if csv_path is not None else settings.MUNICIPIOS_CAT_PATH)
+        self.municipios: list[MunicipioCat] = [
+            MunicipioCat(fila["cod_ine"], fila["nombre"], fila["cod_provincia"]) for fila in filas
+        ]
 
         self._por_clave: dict[str, MunicipioCat] = {
             clave_texto(m.nombre): m for m in self.municipios

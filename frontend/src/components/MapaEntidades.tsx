@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Feature, Map as MapaOL, Overlay, View } from 'ol'
 import type { FeatureLike } from 'ol/Feature'
 import { boundingExtent, getHeight, getWidth } from 'ol/extent'
@@ -20,6 +20,7 @@ const ZOOM_INICIAL = 5
 const ZOOM_MAXIMO = 18
 /** Píxeles por debajo de los cuales los pines se agrupan en un círculo con su número. */
 const DISTANCIA_AGRUPACION = 36
+const SIN_ENTIDADES: Entidad[] = []
 
 const PIN_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="36" viewBox="0 0 26 36">' +
@@ -91,22 +92,42 @@ function DatosEntidad({ entidad }: { entidad: Entidad }) {
   )
 }
 
+/** Mueve la vista para que quepan todos los marcadores; sin marcadores no hace nada. */
+function encuadrar(vista: View, marcadores: VectorSource<Feature<Point>>, duration = 0) {
+  if (marcadores.isEmpty()) return
+  vista.cancelAnimations()
+  vista.fit(marcadores.getExtent()!, { padding: [50, 40, 30, 40], maxZoom: 14, duration })
+}
+
 /**
- * Mapa (mashup) con todas las entidades del almacén. Es cliente de la API de búsqueda y no
- * depende del formulario: pide sus propios datos una vez, al abrirse.
+ * Mapa (mashup) con todas las entidades del almacén. Es cliente de la API de búsqueda: pide
+ * sus propios datos una vez, al abrirse. Si se marca "Ajustar a la búsqueda", muestra solo
+ * los `resultados` del formulario (`null` si no hay ninguna búsqueda hecha).
  */
-export default function MapaEntidades() {
+export default function MapaEntidades({ resultados }: { resultados: Entidad[] | null }) {
   const contenedor = useRef<HTMLDivElement>(null)
   const elementoPopup = useRef<HTMLDivElement>(null)
   const popup = useRef<Overlay | null>(null)
+  const vistaMapa = useRef<View | null>(null)
+  const fuente = useRef<VectorSource<Feature<Point>> | null>(null)
 
-  const [total, setTotal] = useState<number | null>(null)
-  const [situadas, setSituadas] = useState(0)
+  // Todas las entidades del almacén; `null` mientras se piden.
+  const [todas, setTodas] = useState<Entidad[] | null>(null)
+  const [ajustar, setAjustar] = useState(false)
   const [visibles, setVisibles] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // Entidades del pin pulsado: puede haber varias en las mismas coordenadas.
   const [seleccion, setSeleccion] = useState<Entidad[]>([])
   const [indice, setIndice] = useState(0)
+
+  const filtrado = ajustar && resultados !== null
+  const mostradas = filtrado ? resultados : todas
+  const marcadoresMostrados = useMemo(
+    () => crearMarcadores(mostradas ?? SIN_ENTIDADES),
+    [mostradas],
+  )
+  const total = mostradas?.length ?? null
+  const situadas = marcadoresMostrados.length
 
   useEffect(() => {
     const marcadores = new VectorSource<Feature<Point>>()
@@ -124,6 +145,8 @@ export default function MapaEntidades() {
       autoPan: { animation: { duration: 250 }, margin: 16 },
     })
     popup.current = overlay
+    vistaMapa.current = vista
+    fuente.current = marcadores
 
     const mapa = new MapaOL({
       target: contenedor.current!,
@@ -173,15 +196,7 @@ export default function MapaEntidades() {
     const ctrl = new AbortController()
     listarEntidadesMapa(ctrl.signal)
       .then((entidades) => {
-        if (ctrl.signal.aborted) return
-        const nuevos = crearMarcadores(entidades)
-        marcadores.addFeatures(nuevos)
-        setTotal(entidades.length)
-        setSituadas(nuevos.length)
-        if (nuevos.length > 0) {
-          vista.fit(marcadores.getExtent()!, { padding: [50, 40, 30, 40], maxZoom: 14 })
-        }
-        contarVisibles()
+        if (!ctrl.signal.aborted) setTodas(entidades)
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return
@@ -191,10 +206,30 @@ export default function MapaEntidades() {
     return () => {
       ctrl.abort()
       popup.current = null
+      vistaMapa.current = null
+      fuente.current = null
       mapa.setTarget(undefined)
       mapa.dispose()
     }
   }, [])
+
+  // Cambia los marcadores al llegar los datos, al buscar o al marcar la casilla.
+  useEffect(() => {
+    const marcadores = fuente.current
+    const vista = vistaMapa.current
+    if (!marcadores || !vista) return
+    popup.current?.setPosition(undefined)
+    marcadores.clear()
+    marcadores.addFeatures(marcadoresMostrados)
+    encuadrar(vista, marcadores)
+    // Tras encuadrar caben todos; si el usuario mueve el mapa, los recuenta `moveend`.
+    setVisibles(marcadoresMostrados.length)
+  }, [marcadoresMostrados])
+
+  const verTodo = () => {
+    popup.current?.setPosition(undefined)
+    if (vistaMapa.current && fuente.current) encuadrar(vistaMapa.current, fuente.current, 400)
+  }
 
   // El tamaño del popup cambia con la entidad, así que se recoloca al pintarla.
   useEffect(() => {
@@ -212,10 +247,30 @@ export default function MapaEntidades() {
           {total === null
             ? !error && 'Cargando entidades…'
             : total === 0
-              ? 'El almacén está vacío: carga alguna fuente primero.'
+              ? filtrado
+                ? 'La búsqueda no tiene entidades que mostrar.'
+                : 'El almacén está vacío: carga alguna fuente primero.'
               : `${visibles} de ${situadas} en la vista` +
                 (sinSituar > 0 ? ` · ${sinSituar} sin coordenadas` : '')}
         </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={ajustar}
+            onChange={(e) => setAjustar(e.target.checked)}
+          />
+          Ajustar a la búsqueda
+        </label>
+        <button
+          type="button"
+          onClick={verTodo}
+          disabled={situadas === 0}
+          className="px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+        >
+          Vista general
+        </button>
       </div>
       {error && (
         <p className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
