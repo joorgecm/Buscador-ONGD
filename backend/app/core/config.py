@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     CAT_XML_PATH: Path = _DATOS_DEMO / "Entitats_ONGD_pretty.xml"
     MUNICIPIOS_CAT_PATH: Path = BACKEND_DIR / "data" / "municipios_cat.csv"
     MUNICIPIOS_CV_PATH: Path = BACKEND_DIR / "data" / "municipios_cv.csv"
+    MUNICIPIOS_CAN_PATH: Path = BACKEND_DIR / "data" / "municipios_can.csv"
     CAN_JSON_PATH: Path = _DATOS_DEMO / "datos-abiertos-csv-segundo-trimestre26 (2).json"
 
     # URLs base de las APIs de los wrappers (cada fuente es una API independiente)

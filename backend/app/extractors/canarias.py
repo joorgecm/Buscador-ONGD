@@ -22,6 +22,7 @@ import httpx
 
 from app.core.cancelacion import ControlCancelacion
 from app.core.config import settings
+from app.extractors.catalogo_municipios import clave_texto, provincias_municipios_can
 from app.extractors.cliente_wrapper import ErrorWrapper, obtener_registros
 from app.extractors.common import (
     EntidadExtraida,
@@ -559,6 +560,7 @@ def _procesar_registros(
     """Itera sobre las filas del JSON de Canarias y rellena `resultado`."""
     registros_vistos: set[str] = set()
     nifs_vistos: set[str] = set()
+    provincias_can = provincias_municipios_can()
 
     for num_fila, fila in enumerate(datos, start=1):
         if not isinstance(fila, dict):
@@ -625,6 +627,24 @@ def _procesar_registros(
         cod_prov, nom_prov, nom_loc, hubo_deduccion_geo, inconsistente = (
             _resolver_provincia_y_localidad(prov_id, prov_nombre, mun_id, mun_nombre)
         )
+        # Si el nombre del municipio confirma la provincia, lo equivocado es solo el código.
+        if (
+            inconsistente
+            and cod_prov in PROVINCIAS_CAN
+            and provincias_can.get(clave_texto(mun_nombre)) == cod_prov
+        ):
+            resultado.reparacion(
+                fila=num_fila,
+                campo="direccion_municipio_id",
+                valor_antes=mun_id,
+                valor_despues=None,
+                regla=(
+                    f"Descartado código de municipio incoherente: '{mun_nombre}' "
+                    f"pertenece a la provincia '{cod_prov}'"
+                ),
+            )
+            inconsistente = False
+
         if inconsistente:
             resultado.error(
                 fila=num_fila,

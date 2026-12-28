@@ -132,7 +132,11 @@ def test_extractor_cv_reparaciones_y_errores(tmp_path: Path) -> None:
 
     res = ExtractorCV(cliente=cliente_cv(csv_eval), usar_scraper=False).extraer()
 
-    assert len(res.entidades) == 2
+    assert len(res.entidades) == 3
+    # La provincia equivocada se corrige porque el municipio coincide con el código INE.
+    assert res.entidades[2].nombre == "Centro Conflicto"
+    assert res.entidades[2].codigo_provincia == "46"
+    assert res.entidades[2].nombre_provincia == "València/Valencia"
     assert res.entidades[0].ambito == Ambito.CULTURA_Y_DESARROLLO_COMUNITARIO
     assert res.entidades[0].codigo_provincia == "03"
     assert res.entidades[0].nombre_provincia == "Alacant/Alicante"
@@ -141,7 +145,7 @@ def test_extractor_cv_reparaciones_y_errores(tmp_path: Path) -> None:
     tipos_error = {e.fila: e.tipo for e in res.errores}
     assert tipos_error[4] == TipoError.DUPLICADO
     assert tipos_error[5] == TipoError.NULO
-    assert tipos_error[6] == TipoError.SEMANTICO
+    assert 6 not in tipos_error
     assert tipos_error[7] == TipoError.FUERA_DE_RANGO
     assert tipos_error[8] == TipoError.FORMATO
 
@@ -173,22 +177,41 @@ def test_extractor_cv_unifica_el_municipio_por_codigo_ine(tmp_path: Path) -> Non
         fila(2, "12040", "Castellón de la Plana"),
         fila(3, "12999", "Pueblo Nuevo"),
         fila(4, "12040", ""),
+        fila(5, "12999", ""),
+        fila(6, "", ""),
+        fila(7, "03065", "Elche"),
+        fila(8, "03065", "Vinaròs"),
+        fila(9, "03065", ""),
     ]
     csv_eval.write_text("\n".join(lineas) + "\n", encoding="utf-8")
 
     res = ExtractorCV(cliente=cliente_cv(csv_eval), usar_scraper=False).extraer()
 
-    # Un código que no está en el catálogo conserva su nombre; sin municipio se rechaza.
+    # Un código que no está en el catálogo conserva su nombre. El municipio vacío se
+    # recupera del código y solo se rechaza si el código tampoco sirve.
     assert [e.nombre_localidad for e in res.entidades] == [
         "Castelló de la Plana",
         "Castelló de la Plana",
         "Pueblo Nuevo",
+        "Castelló de la Plana",
+        "Elx/Elche",
     ]
-    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [(5, "municipio", TipoError.NULO)]
+    assert res.entidades[-1].codigo_provincia == "03"
+    # Con la provincia incoherente, el código INE solo vale si el municipio lo confirma.
+    assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
+        (6, "municipio", TipoError.NULO),
+        (7, "municipio", TipoError.NULO),
+        (9, "provincia", TipoError.SEMANTICO),
+        (10, "provincia", TipoError.SEMANTICO),
+    ]
     unificados = [
         (r.fila, r.valor_antes, r.valor_despues) for r in res.reparaciones if r.campo == "municipio"
     ]
-    assert unificados == [(3, "Castellón de la Plana", "Castelló de la Plana")]
+    assert unificados == [
+        (3, "Castellón de la Plana", "Castelló de la Plana"),
+        (5, None, "Castelló de la Plana"),
+        (8, "Elche", "Elx/Elche"),
+    ]
 
 
 def test_extractor_cv_informa_archivo_inexistente(tmp_path: Path) -> None:

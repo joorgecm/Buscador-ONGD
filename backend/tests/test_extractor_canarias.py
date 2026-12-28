@@ -393,21 +393,37 @@ def test_extractor_canarias_tolera_datos_distintos_tipos_e_inconsistencias(
             direccion_municipio_id="38430",
             direccion_municipio_nombre="Tacoronte",
         ),
+        # Nombre de la otra provincia o desconocido: no se sabe qué dato está mal.
+        _registro(
+            numero_registro="13",
+            direccion_municipio_id="38430",
+            direccion_municipio_nombre="Tacoronte",
+        ),
+        _registro(
+            numero_registro="14",
+            direccion_municipio_id="38430",
+            direccion_municipio_nombre="_U",
+        ),
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
     res = extraer_canarias(cliente=cliente_can(archivo), usar_scraper=False)
 
-    assert len(res.entidades) == 2
+    assert len(res.entidades) == 3
     assert res.entidades[0].ambito == Ambito.INCLUSION_SOCIAL
     assert res.entidades[0].direccion == "Calle Mayor Nº 28"
     assert res.entidades[0].contacto == "Tel: 928111222"
-    assert res.entidades[1].codigo_provincia == "38"
-    assert res.entidades[1].nombre_provincia == "Santa Cruz de Tenerife"
-    assert res.entidades[1].nombre_localidad == "Tacoronte"
+    # El nombre del municipio confirma la provincia 35: se descarta el código 38001.
+    assert res.entidades[1].codigo_provincia == "35"
+    assert res.entidades[1].nombre_localidad == "Las Palmas de Gran Canaria"
+    assert [r.fila for r in res.reparaciones if r.campo == "direccion_municipio_id"] == [3]
+    assert res.entidades[2].codigo_provincia == "38"
+    assert res.entidades[2].nombre_provincia == "Santa Cruz de Tenerife"
+    assert res.entidades[2].nombre_localidad == "Tacoronte"
     assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
         (1, "registro", TipoError.FORMATO),
-        (3, "provincia", TipoError.SEMANTICO),
+        (5, "provincia", TipoError.SEMANTICO),
+        (6, "provincia", TipoError.SEMANTICO),
     ]
 
 

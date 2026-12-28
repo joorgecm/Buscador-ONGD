@@ -43,6 +43,19 @@ def clave_texto(texto: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", sin_tildes)
 
 
+def provincias_municipios_can(csv_path: Path | str | None = None) -> dict[str, str]:
+    """Código de provincia de cada municipio de Canarias, por su nombre normalizado."""
+    filas = _abrir_catalogo(csv_path if csv_path is not None else settings.MUNICIPIOS_CAN_PATH)
+    return {clave_texto(fila["nombre"]): fila["cod_provincia"] for fila in filas}
+
+
+def mismo_municipio(nombre: str | None, oficial: str | None) -> bool:
+    """Compara dos nombres, que pueden ser bilingües ('Elx/Elche'), sin tildes ni mayúsculas."""
+    claves_nombre = {clave_texto(parte) for parte in (nombre or "").split("/")} - {""}
+    claves_oficial = {clave_texto(parte) for parte in (oficial or "").split("/")} - {""}
+    return bool(claves_nombre & claves_oficial)
+
+
 class CatalogoMunicipios:
     def __init__(self, csv_path: Path | str | None = None) -> None:
         filas = _abrir_catalogo(csv_path if csv_path is not None else settings.MUNICIPIOS_CAT_PATH)
