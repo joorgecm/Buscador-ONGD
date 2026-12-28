@@ -186,6 +186,7 @@ def test_extractor_canarias_scraper_rechaza_cp_y_coords_fuera_de_rango(tmp_path:
     datos = [
         _registro(numero_registro="1"),
         _registro(numero_registro="2"),
+        _registro(numero_registro="3"),
     ]
     archivo.write_text(json.dumps(datos), encoding="utf-8")
 
@@ -197,17 +198,17 @@ def test_extractor_canarias_scraper_rechaza_cp_y_coords_fuera_de_rango(tmp_path:
             self.idx += 1
             if self.idx == 1:
                 return DatosGeo(codigo_postal="38001", latitud=40.4168, longitud=-3.7038)
+            if self.idx == 3:  # Código postal de la otra provincia.
+                return DatosGeo(codigo_postal="38001", latitud=28.1, longitud=-15.4)
             return DatosGeo()
 
     res = extraer_canarias(cliente=cliente_can(archivo), scraper=ScraperSecuencial())
 
-    assert len(res.entidades) == 2
-    assert res.entidades[0].codigo_postal is None
-    assert res.entidades[0].latitud is None
-    assert res.entidades[1].latitud is None
+    assert res.entidades == []
     assert [(e.fila, e.campo, e.tipo) for e in res.errores] == [
         (1, "coordenadas", TipoError.FUERA_DE_RANGO),
         (2, "coordenadas", TipoError.NULO),
+        (3, "codigo_postal", TipoError.NULO),
     ]
 
 

@@ -501,55 +501,58 @@ def _geocodificar_entidad(
     nombre_provincia: str,
     scraper_activo: GeoScraper,
     resultado: ResultadoExtraccion,
-) -> tuple[str | None, float | None, float | None]:
-    """Obtiene código postal y coordenadas mediante el scraper y valida sus rangos."""
+) -> tuple[str, float, float] | None:
+    """Obtiene código postal y coordenadas mediante el scraper y valida sus rangos.
+
+    Son criterios de búsqueda obligatorios: si falta alguno informa el error y devuelve `None`.
+    """
     geo = scraper_activo.geocodificar(
         direccion=direccion_busqueda,
         municipio=nombre_localidad,
         provincia=nombre_provincia,
     )
 
-    codigo_postal: str | None = None
-    longitud: float | None = None
-    latitud: float | None = None
-
-    if geo.latitud is not None and geo.longitud is not None:
-        if _coordenadas_en_rango(geo.latitud, geo.longitud):
-            latitud = round(geo.latitud, 6)
-            longitud = round(geo.longitud, 6)
-        else:
-            resultado.error(
-                fila=fila,
-                campo="coordenadas",
-                tipo=TipoError.FUERA_DE_RANGO,
-                motivo=(
-                    f"Coordenadas fuera de rango para la provincia '{codigo_provincia}' "
-                    f"(lat={geo.latitud:.4f}, lon={geo.longitud:.4f})"
-                ),
-            )
-    else:
+    if geo.latitud is None or geo.longitud is None:
         resultado.error(
             fila=fila,
             campo="coordenadas",
             tipo=TipoError.NULO,
             motivo="No se pudieron obtener coordenadas para la dirección",
         )
+        return None
 
-    if geo.codigo_postal:
-        cp_limpio = geo.codigo_postal.strip()
-        if cp_limpio.isdigit() and len(cp_limpio) == 4:
-            cp_limpio = cp_limpio.zfill(5)
-        if _CP_RE.fullmatch(cp_limpio) and cp_limpio[:2] == codigo_provincia:
-            codigo_postal = cp_limpio
-            resultado.reparacion(
-                fila=fila,
-                campo="codigo_postal",
-                valor_antes=None,
-                valor_despues=cp_limpio,
-                regla="Código postal obtenido mediante geocodificación de la dirección",
-            )
+    if not _coordenadas_en_rango(geo.latitud, geo.longitud):
+        resultado.error(
+            fila=fila,
+            campo="coordenadas",
+            tipo=TipoError.FUERA_DE_RANGO,
+            motivo=(
+                f"Coordenadas fuera de rango para la provincia '{codigo_provincia}' "
+                f"(lat={geo.latitud:.4f}, lon={geo.longitud:.4f})"
+            ),
+        )
+        return None
 
-    return codigo_postal, longitud, latitud
+    cp_limpio = (geo.codigo_postal or "").strip()
+    if cp_limpio.isdigit() and len(cp_limpio) == 4:
+        cp_limpio = cp_limpio.zfill(5)
+    if not _CP_RE.fullmatch(cp_limpio) or cp_limpio[:2] != codigo_provincia:
+        resultado.error(
+            fila=fila,
+            campo="codigo_postal",
+            tipo=TipoError.NULO,
+            motivo="No se pudo obtener un código postal válido para la dirección",
+        )
+        return None
+
+    resultado.reparacion(
+        fila=fila,
+        campo="codigo_postal",
+        valor_antes=None,
+        valor_despues=cp_limpio,
+        regla="Código postal obtenido mediante geocodificación de la dirección",
+    )
+    return cp_limpio, round(geo.longitud, 6), round(geo.latitud, 6)
 
 
 def _procesar_registros(
@@ -766,7 +769,7 @@ def _procesar_registros(
 
         if scraper_activo is not None:
             direccion_busqueda = _construir_direccion_busqueda(tipo_via, nombre_via, numero)
-            codigo_postal, longitud, latitud = _geocodificar_entidad(
+            datos_geo = _geocodificar_entidad(
                 fila=num_fila,
                 direccion_busqueda=direccion_busqueda,
                 nombre_localidad=nom_loc,
@@ -775,6 +778,9 @@ def _procesar_registros(
                 scraper_activo=scraper_activo,
                 resultado=resultado,
             )
+            if datos_geo is None:
+                continue
+            codigo_postal, longitud, latitud = datos_geo
 
         # j) Instanciar EntidadExtraida respetando los límites del esquema de BD
         entidad = EntidadExtraida(

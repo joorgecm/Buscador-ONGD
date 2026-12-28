@@ -67,10 +67,13 @@ def test_extractor_cv_con_scraper_asigna_cp_valido() -> None:
     res = extractor.extraer()
 
     entidades_valencia = [e for e in res.entidades if e.codigo_provincia == "46"]
-    entidades_alicante = [e for e in res.entidades if e.codigo_provincia == "03"]
 
+    assert entidades_valencia
     assert all(e.codigo_postal == "46900" for e in entidades_valencia)
-    assert all(e.codigo_postal is None for e in entidades_alicante)
+    # El 46900 no es válido fuera de Valencia: sin código postal no se cargan.
+    assert len(entidades_valencia) == len(res.entidades)
+    assert len(res.errores) == 20 - len(res.entidades)
+    assert {(e.campo, e.tipo) for e in res.errores} == {("codigo_postal", TipoError.NULO)}
 
 
 def test_extractor_cv_archivo_completo_detecta_duplicados_y_ambitos() -> None:

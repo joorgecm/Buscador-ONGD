@@ -409,17 +409,24 @@ class ExtractorCAT:
                         "Código postal obtenido mediante geocodificación de la dirección",
                     )
 
-        if (
-            latitud is None
-            and longitud is None
-            and not any(e.fila == fila and e.campo == "coordenadas" for e in resultado.errores)
-        ):
-            resultado.error(
-                fila,
-                "coordenadas",
-                TipoError.NULO,
-                "No se pudieron obtener coordenadas para la dirección",
-            )
+            # Coordenadas y código postal son criterios de búsqueda: sin ellos no se carga.
+            if latitud is None or longitud is None:
+                if geo.latitud is None or geo.longitud is None:
+                    resultado.error(
+                        fila,
+                        "coordenadas",
+                        TipoError.NULO,
+                        "No se pudieron obtener coordenadas para la dirección",
+                    )
+                return
+            if codigo_postal is None:
+                resultado.error(
+                    fila,
+                    "codi_postal",
+                    TipoError.NULO,
+                    "No se pudo obtener un código postal válido para la dirección",
+                )
+                return
 
         resultado.entidades.append(
             EntidadExtraida(

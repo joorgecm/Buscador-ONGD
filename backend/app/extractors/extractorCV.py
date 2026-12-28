@@ -237,6 +237,16 @@ class ExtractorCV:
                 scraper_activo=scraper_activo,
             )
 
+            # Sin scraper no hay de dónde sacarlo; con él, es un criterio de búsqueda obligatorio.
+            if codigo_postal is None and scraper_activo is not None:
+                resultado.error(
+                    fila,
+                    "codigo_postal",
+                    TipoError.NULO,
+                    "No se pudo obtener un código postal válido para la dirección",
+                )
+                continue
+
             contacto = self._resolver_contacto(reg, resultado)
 
             claves_vistas.add(clave_unica)
