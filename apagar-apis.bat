@@ -2,6 +2,10 @@
 rem Apaga las 5 APIs del back-end (carga y busqueda comparten el puerto 8000) y BORRA la BD.
 rem Los datos cargados se pierden: el siguiente arranque empieza con el almacen vacio.
 
+rem Cierra las ventanas que abrio arrancar-apis.bat, con la API que corre en cada una.
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*uv run fastapi run app/*' } | ForEach-Object { taskkill /F /T /PID $_.ProcessId }" >nul 2>&1
+
+rem Libera los puertos si alguna API se arranco de otra forma.
 for %%P in (8000 8001 8002 8003) do (
     for /f "tokens=5" %%I in ('netstat -ano ^| findstr /R /C:":%%P .*LISTENING"') do (
         echo Cerrando proceso %%I que ocupaba el puerto %%P
