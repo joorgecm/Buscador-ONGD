@@ -1,9 +1,12 @@
+"""Wrapper de Catalunya (XML): lee el fichero y devuelve los registros sin limpiar."""
+
 from pathlib import Path
 
 from lxml import etree
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
 from app.schemas.origen_cat import EntidadCATOrigen
+from app.wrappers.comun import contiene_texto, es_igual, resolver_ruta
 
 CAMPOS_ORIGEN_CAT: tuple[str, ...] = (
     "n_mero_registre",
@@ -29,18 +32,11 @@ def _normalizar_texto(valor: str | None) -> str | None:
     return texto
 
 
-def _contiene_texto(valor_campo: str | None, filtro: str) -> bool:
-    if valor_campo is None:
-        return False
-    return filtro.strip().casefold() in valor_campo.casefold()
-
-
 class WrapperCAT:
     def __init__(self, xml_path: Path | str | None = None) -> None:
-        ruta = Path(xml_path) if xml_path is not None else settings.CAT_XML_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        self.xml_path: Path = ruta
+        self.xml_path: Path = resolver_ruta(
+            xml_path if xml_path is not None else settings.CAT_XML_PATH
+        )
 
     def _leer_elementos(self) -> list[etree._Element]:
         if not self.xml_path.is_file():
@@ -91,19 +87,10 @@ class WrapperCAT:
         codigo_postal: str | None,
         naturaleza: str | None,
     ) -> bool:
-        if n_mero_registre is not None and (
-            entidad.n_mero_registre is None
-            or entidad.n_mero_registre.strip() != n_mero_registre.strip()
-        ):
-            return False
-        if codigo_postal is not None and (
-            entidad.codi_postal is None or entidad.codi_postal.strip() != codigo_postal.strip()
-        ):
-            return False
-        if nombre is not None and not _contiene_texto(entidad.nom_de_l_entitat, nombre):
-            return False
-        if municipio is not None and not _contiene_texto(entidad.municipi, municipio):
-            return False
-        if naturaleza is not None and not _contiene_texto(entidad.naturalesa, naturaleza):
-            return False
-        return True
+        return (
+            es_igual(entidad.n_mero_registre, n_mero_registre)
+            and es_igual(entidad.codi_postal, codigo_postal)
+            and contiene_texto(entidad.nom_de_l_entitat, nombre)
+            and contiene_texto(entidad.municipi, municipio)
+            and contiene_texto(entidad.naturalesa, naturaleza)
+        )

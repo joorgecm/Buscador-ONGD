@@ -1,9 +1,12 @@
+"""Wrapper de la Comunitat Valenciana (CSV): lee el fichero y devuelve los registros sin limpiar."""
+
 import csv
 import io
 from pathlib import Path
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
 from app.schemas.origen_cv import EntidadCVOrigen
+from app.wrappers.comun import contiene_texto, es_igual, resolver_ruta
 
 COLUMNAS_ORIGEN_CV: tuple[str, ...] = (
     "WKT",
@@ -29,18 +32,11 @@ def _normalizar_celda(valor: str | None) -> str | None:
     return valor
 
 
-def _contiene_texto(valor_campo: str | None, filtro: str) -> bool:
-    if valor_campo is None:
-        return False
-    return filtro.strip().casefold() in valor_campo.casefold()
-
-
 class WrapperCV:
     def __init__(self, csv_path: Path | str | None = None) -> None:
-        ruta = Path(csv_path) if csv_path is not None else settings.CV_CSV_PATH
-        if not ruta.is_absolute() and not ruta.exists():
-            ruta = BACKEND_DIR / ruta
-        self.csv_path: Path = ruta
+        self.csv_path: Path = resolver_ruta(
+            csv_path if csv_path is not None else settings.CV_CSV_PATH
+        )
 
     def _leer_contenido(self) -> str:
         if not self.csv_path.is_file():
@@ -125,20 +121,12 @@ class WrapperCV:
         sector: str | None,
         tipo_centro: str | None,
     ) -> bool:
-        if id is not None and (entidad.id is None or entidad.id.strip() != id.strip()):
-            return False
-        if cod_ine_mun is not None and (
-            entidad.cod_ine_mun is None or entidad.cod_ine_mun.strip() != cod_ine_mun.strip()
-        ):
-            return False
-        if nombre is not None and not _contiene_texto(entidad.nombre, nombre):
-            return False
-        if provincia is not None and not _contiene_texto(entidad.provincia, provincia):
-            return False
-        if municipio is not None and not _contiene_texto(entidad.municipio, municipio):
-            return False
-        if sector is not None and not _contiene_texto(entidad.sector, sector):
-            return False
-        if tipo_centro is not None and not _contiene_texto(entidad.tipo_centro, tipo_centro):
-            return False
-        return True
+        return (
+            es_igual(entidad.id, id)
+            and es_igual(entidad.cod_ine_mun, cod_ine_mun)
+            and contiene_texto(entidad.nombre, nombre)
+            and contiene_texto(entidad.provincia, provincia)
+            and contiene_texto(entidad.municipio, municipio)
+            and contiene_texto(entidad.sector, sector)
+            and contiene_texto(entidad.tipo_centro, tipo_centro)
+        )
