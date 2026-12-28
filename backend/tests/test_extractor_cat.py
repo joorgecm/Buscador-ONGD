@@ -102,6 +102,32 @@ def test_codigo_postal_de_otra_provincia_se_informa_y_se_anula(tmp_path: Path) -
     assert [(e.campo, e.tipo) for e in resultado.errores] == [("codi_postal", TipoError.SEMANTICO)]
 
 
+def test_codigo_postal_mal_escrito_se_repara_sin_usar_el_del_scraper(tmp_path: Path) -> None:
+    resultado = _extraer(
+        tmp_path,
+        [
+            _entitat(registre="1", cp="8018", municipio="Barcelona"),
+            _entitat(registre="2", cp="25 600", municipio="Balaguer"),
+            _entitat(registre="3", cp="43-870", municipio="Amposta"),
+        ],
+        geo=DatosGeo(codigo_postal="08015", latitud=41.4, longitud=2.1),
+    )
+
+    assert [e.codigo_postal for e in resultado.entidades] == ["08018", "25600", "43870"]
+    assert not resultado.errores
+    reparados = [
+        (r.valor_antes, r.valor_despues) for r in resultado.reparaciones if r.campo == "codi_postal"
+    ]
+    assert reparados == [("8018", "08018"), ("25 600", "25600"), ("43-870", "43870")]
+
+
+def test_codigo_postal_irreparable_se_informa(tmp_path: Path) -> None:
+    resultado = _extraer(tmp_path, [_entitat(cp="081")])
+
+    assert resultado.entidades[0].codigo_postal is None
+    assert [(e.campo, e.tipo) for e in resultado.errores] == [("codi_postal", TipoError.FORMATO)]
+
+
 def test_municipio_fuera_de_catalunya_no_se_carga(tmp_path: Path) -> None:
     resultado = _extraer(tmp_path, [_entitat(cp="28003", municipio="Madrid")])
 

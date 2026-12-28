@@ -32,6 +32,7 @@ LAT_MIN_CAT, LAT_MAX_CAT = 40.4, 42.95
 LON_MIN_CAT, LON_MAX_CAT = 0.1, 3.4
 
 _CP_RE = re.compile(r"^\d{5}$")
+_CP_REPARABLE_RE = re.compile(r"^\d{4,5}$")
 _SEPARADOR_TELEFONOS_RE = re.compile(r"[\n;,/]+")
 
 
@@ -261,7 +262,8 @@ class ExtractorCAT:
             resultado.error(fila, "municipi", TipoError.NULO, "El municipio es nulo")
             return None
 
-        cp_raw = reg.codi_postal.strip() if reg.codi_postal else ""
+        cp_origen = reg.codi_postal.strip() if reg.codi_postal else ""
+        cp_raw = self._reparar_cp(cp_origen)
         codigo_cp = self._provincia_de_cp(cp_raw)
         municipio = catalogo.resolver(municipio_raw)
 
@@ -272,7 +274,7 @@ class ExtractorCAT:
                     "municipi",
                     TipoError.SEMANTICO,
                     f"Municipio '{municipio_raw}' no pertenece a Catalunya y el código postal "
-                    f"'{cp_raw}' no es catalán",
+                    f"'{cp_origen}' no es catalán",
                 )
                 return None
             resultado.reparacion(
@@ -282,6 +284,7 @@ class ExtractorCAT:
                 municipio_raw,
                 "Municipio no encontrado en el catálogo; provincia deducida del código postal",
             )
+            self._informar_cp_reparado(fila, cp_origen, cp_raw, resultado)
             return municipio_raw, codigo_cp, cp_raw
 
         if municipio.nombre != municipio_raw:
@@ -310,12 +313,32 @@ class ExtractorCAT:
                 fila,
                 "codi_postal",
                 TipoError.SEMANTICO,
-                f"El código postal '{cp_raw}' no corresponde a la provincia "
+                f"El código postal '{cp_origen}' no corresponde a la provincia "
                 f"{PROVINCIAS_CAT[municipio.cod_provincia]} de '{municipio.nombre}'",
             )
             return municipio.nombre, municipio.cod_provincia, None
 
+        self._informar_cp_reparado(fila, cp_origen, cp_raw, resultado)
         return municipio.nombre, municipio.cod_provincia, cp_raw
+
+    @staticmethod
+    def _reparar_cp(cp: str) -> str:
+        """Quita separadores y repone el cero inicial; si no es reparable, lo deja igual."""
+        compacto = re.sub(r"[\s.\-]", "", cp)
+        return compacto.zfill(5) if _CP_REPARABLE_RE.fullmatch(compacto) else cp
+
+    @staticmethod
+    def _informar_cp_reparado(
+        fila: int, origen: str, reparado: str, resultado: ResultadoExtraccion
+    ) -> None:
+        if reparado != origen:
+            resultado.reparacion(
+                fila,
+                "codi_postal",
+                origen,
+                reparado,
+                "Código postal sin separadores y con el cero inicial repuesto",
+            )
 
     @staticmethod
     def _provincia_de_cp(cp: str) -> str | None:
